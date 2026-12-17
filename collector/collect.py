@@ -417,7 +417,7 @@ def fmt_money(a):
     return f"{a:,.0f}".replace(",", " ") + " сом"
 
 
-def send_telegram(items):
+def send_telegram(items, head=None):
     token = os.environ.get("TELEGRAM_BOT_TOKEN", "").strip()
     chat = os.environ.get("TELEGRAM_CHAT_ID", "").strip()
     site = os.environ.get("SITE_URL", "").strip()
@@ -427,7 +427,7 @@ def send_telegram(items):
     if not items:
         return
     opener = urllib.request.build_opener()
-    head = f"🔔 Новые тендеры по твоим нишам: {len(items)}"
+    head = head or f"🔔 Новые тендеры по твоим нишам: {len(items)}"
     blocks = []
     for t in items[:40]:
         dl = days_left(t)
@@ -461,9 +461,10 @@ def send_telegram(items):
         }).encode()
         try:
             opener.open(f"https://api.telegram.org/bot{token}/sendMessage", data=data, timeout=30).read()
+            log("Telegram: сообщение отправлено")
         except Exception as e:  # noqa: BLE001
-            # не печатаем URL: в нём токен
-            log("Telegram: не удалось отправить сообщение:", type(e).__name__)
+            # не печатаем URL и текст ошибки целиком: в них может быть токен
+            log("Telegram: не удалось отправить сообщение:", type(e).__name__, getattr(e, "code", ""))
         time.sleep(1)
 
 
@@ -534,6 +535,12 @@ def main():
         send_telegram(new_for_me[:15])
     else:
         send_telegram(new_for_me)
+
+    if os.environ.get("TEST_TELEGRAM", "").lower() == "true":
+        soon = sorted([t for t in mine if passes_filters(t, filters)],
+                      key=lambda x: x.get("deadline") or "")[:10]
+        log(f"Проверка бота: шлю {len(soon)} тендеров с ближайшим сроком")
+        send_telegram(soon, head="✅ Бот подключён. Ближайшие сроки по твоим нишам:")
 
     os.makedirs(os.path.join(ROOT, "data"), exist_ok=True)
     with open(state_path, "w", encoding="utf-8") as fh:

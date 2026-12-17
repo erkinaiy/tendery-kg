@@ -4,7 +4,12 @@ on:
   schedule:
     # 08:07, 11:07, 14:07, 17:07, 20:07 по Бишкеку (UTC+6)
     - cron: "7 2,5,8,11,14 * * *"
-  workflow_dispatch: {}
+  workflow_dispatch:
+    inputs:
+      test_telegram:
+        description: "Прислать в Telegram проверочное сообщение"
+        type: boolean
+        default: false
 
 permissions:
   contents: write
@@ -29,6 +34,7 @@ jobs:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
           SITE_URL: ${{ vars.SITE_URL }}
+          TEST_TELEGRAM: ${{ inputs.test_telegram }}
         run: python collector/collect.py
 
       - name: Сохранить данные
