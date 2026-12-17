@@ -68,6 +68,7 @@
     <div class="grid">
       <div><label>Поиск по названию и заказчику</label><input id="q" placeholder="например: бумага А4"></div>
       <div><label>Регион</label><select id="region"></select></div>
+      <div><label>Район или город</label><select id="district"></select></div>
       <div><label>Бюджет от, сом</label><input id="minB" type="number" min="0" placeholder="0"></div>
       <div><label>Бюджет до, сом</label><input id="maxB" type="number" min="0" placeholder="без ограничения"></div>
       <div><label>Осталось дней на подачу, не меньше</label><input id="minD" type="number" min="0" placeholder="0"></div>
@@ -143,9 +144,23 @@ async function load(){
   $('#portals').innerHTML = Object.entries(DATA.portals||{}).map(([k,v]) =>
     `<span class="${v.ok?'ok':'err'}">${v.ok?'●':'✕'} ${esc(k)}${v.ok?' · '+v.count:' · не ответил'}</span>`).join('');
   $('#region').innerHTML = '<option value="">Все регионы</option>' + DATA.regions.map(r=>`<option>${esc(r)}</option>`).join('');
+  fillDistricts();
   $('#nicheChips').innerHTML = DATA.niches.map(n=>`<button class="chip" data-n="${esc(n)}">${esc(n)}</button>`).join('');
   document.querySelectorAll('#nicheChips .chip').forEach(b=>b.onclick=()=>{ niche = niche===b.dataset.n?null:b.dataset.n; shown=50; render(); });
   render();
+}
+
+function fillDistricts(){
+  const reg = $('#region').value, cur = $('#district').value;
+  const list = (DATA.districts||[]).filter(d=>!reg || d.region===reg);
+  $('#district').innerHTML = '<option value="">Все районы и города</option>' +
+    list.map(d=>`<option>${esc(d.name)}</option>`).join('') + '<option value="?">Район не определён</option>';
+  if ([...$('#district').options].some(o=>o.value===cur)) $('#district').value = cur;
+}
+function place(t){
+  const d = t.district;
+  if (d && d!=='Не определён') return d.startsWith('Бишкек') ? d : d+', '+t.region;
+  return t.region;
 }
 
 function filtered(){
@@ -157,6 +172,9 @@ function filtered(){
     if (niche && !t.niches.includes(niche)) return false;
     if (q && !(t.title+' '+t.org+' '+t.number).toLowerCase().includes(q)) return false;
     if (reg && t.region!==reg) return false;
+    const dist = $('#district').value;
+    if (dist==='?' && t.district && t.district!=='Не определён') return false;
+    if (dist && dist!=='?' && t.district!==dist) return false;
     if (minB && t.amount!=null && t.amount<minB) return false;
     if (maxB && t.amount!=null && t.amount>maxB) return false;
     const d = daysLeft(t); if (minD && d!=null && d<minD) return false;
@@ -199,7 +217,7 @@ function render(){
       <div class="tags">
         ${isNew(t)?'<span class="tag new">новый</span>':''}
         ${t.niches.map(n=>`<span class="tag n">${esc(n)}</span>`).join('')}
-        <span class="tag">📍 ${esc(t.region)}</span>
+        <span class="tag">📍 ${esc(place(t))}</span>
         <span class="tag">${esc(t.portal)}</span>
         ${t.number?`<span class="tag">№ ${esc(t.number)}</span>`:''}
       </div>
@@ -212,7 +230,8 @@ function render(){
   $('#more').style.display = a.length>shown ? '' : 'none';
 }
 
-['#q','#region','#minB','#maxB','#minD','#sort'].forEach(s=>$(s).addEventListener('input',()=>{shown=50;render();}));
+$('#region').addEventListener('input',fillDistricts);
+['#q','#region','#district','#minB','#maxB','#minD','#sort'].forEach(s=>$(s).addEventListener('input',()=>{shown=50;render();}));
 $('#more').onclick=()=>{shown+=50;render();};
 
 // ---- настройки
@@ -239,7 +258,7 @@ function buildPrompt(){
 Ссылка: ${t.url}
 Плановая сумма: ${money(t.amount)}
 Срок подачи: ${fmtDate(t.deadline)}
-Регион: ${t.region}
+Регион: ${place(t)}
 Требования из тендера (вставлены поставщиком):
 ${$('#dReq').value.trim() || '(не вставлены — опирайся только на название и общие правила госзакупок КР)'}
 
