@@ -38,6 +38,11 @@
   .tags{display:flex;gap:6px;flex-wrap:wrap;margin-top:10px}
   .tag{font-size:12px;border-radius:999px;padding:3px 9px;background:var(--card2);color:var(--muted);border:1px solid var(--line)}
   .tag.n{color:#cdd8ff;border-color:#3a4a80}
+  .card{position:relative}
+  .star{position:absolute;top:12px;right:12px;background:transparent;border:1px solid var(--line);color:var(--muted);border-radius:999px;width:38px;height:38px;font-size:19px;cursor:pointer;line-height:1}
+  .star.on{color:#ffcf4a;border-color:#ffcf4a}
+  .card h3{padding-right:46px}
+  .tag.gone{color:#ff9a9a;border-color:#7a3a3a}
   .tag.new{color:#0c1020;background:var(--ok);border-color:var(--ok)}
   .soon{color:var(--warn)} .urgent{color:var(--bad)}
   .actions{display:flex;gap:8px;margin-top:12px;flex-wrap:wrap}
@@ -129,6 +134,12 @@ const LS = {
   get(){ try{return JSON.parse(localStorage.getItem('tkg_settings')||'{}')}catch(e){return {}} },
   set(v){ localStorage.setItem('tkg_settings', JSON.stringify(v)) }
 };
+const FAV = {
+  all(){ try{return JSON.parse(localStorage.getItem('tkg_fav')||'{}')}catch(e){return {}} },
+  save(v){ localStorage.setItem('tkg_fav', JSON.stringify(v)) },
+  has(id){ return !!this.all()[id] },
+  toggle(t){ const v=this.all(); if (v[t.id]) delete v[t.id]; else { const {id,title,org,amount,deadline,url,portal,number,region,district,niches,first_seen}=t; v[t.id]={id,title,org,amount,deadline,url,portal,number,region,district,niches:niches||[],first_seen,added:new Date().toISOString()}; } this.save(v); }
+};
 let DATA = null, tab = 'mine', niche = null, shown = 50, current = null;
 
 const money = a => a==null ? 'сумма не указана' : Math.round(a).toLocaleString('ru-RU').replace(/,/g,' ') + ' сом';
@@ -166,7 +177,12 @@ function place(t){
 function filtered(){
   const q = $('#q').value.trim().toLowerCase();
   const reg = $('#region').value, minB = +$('#minB').value||0, maxB = +$('#maxB').value||0, minD = +$('#minD').value||0;
-  let a = DATA.tenders.filter(t=>{
+  let src = DATA.tenders;
+  if (tab==='fav'){
+    const fav = FAV.all(), live = new Map(DATA.tenders.map(t=>[t.id,t]));
+    src = Object.values(fav).map(f=> live.has(f.id) ? live.get(f.id) : {...f, gone:true});
+  }
+  let a = src.filter(t=>{
     if (tab==='mine' && !t.niches.length) return false;
     if (tab==='new' && !(isNew(t) && t.niches.length)) return false;
     if (niche && !t.niches.includes(niche)) return false;
@@ -193,7 +209,8 @@ function filtered(){
 function renderTabs(){
   const all = DATA.tenders.length, mine = DATA.tenders.filter(t=>t.niches.length).length,
         nw = DATA.tenders.filter(t=>t.niches.length && isNew(t)).length;
-  $('#tabs').innerHTML = [['mine','Мои ниши',mine],['new','Новые за сутки',nw],['all','Все',all]]
+  const fv = Object.keys(FAV.all()).length;
+  $('#tabs').innerHTML = [['mine','Мои ниши',mine],['new','Новые за сутки',nw],['fav','★ Избранное',fv],['all','Все',all]]
     .map(([k,l,c])=>`<button class="chip ${tab===k?'on':''}" data-t="${k}">${l}<small>${c}</small></button>`).join('');
   document.querySelectorAll('#tabs .chip').forEach(b=>b.onclick=()=>{tab=b.dataset.t; shown=50; render();});
   document.querySelectorAll('#nicheChips .chip').forEach(b=>b.classList.toggle('on', b.dataset.n===niche));
@@ -203,10 +220,14 @@ function render(){
   renderTabs();
   const a = filtered();
   $('#count').textContent = 'Найдено: ' + a.length;
-  if (!a.length){ $('#list').innerHTML = '<div class="empty">Ничего не нашлось. Попробуй убрать фильтры или открыть вкладку «Все».</div>'; $('#more').style.display='none'; return; }
+  if (!a.length){ $('#list').innerHTML = tab==='fav' && !Object.keys(FAV.all()).length
+      ? '<div class="empty">Здесь пока пусто. Нажми ☆ на карточке тендера, и он появится тут.</div>'
+      : '<div class="empty">Ничего не нашлось. Попробуй убрать фильтры или открыть вкладку «Все».</div>'; $('#more').style.display='none'; return; }
   $('#list').innerHTML = a.slice(0,shown).map((t,i)=>{
     const d = daysLeft(t), cls = d!=null && d<2 ? 'urgent' : d!=null && d<4 ? 'soon' : '';
+    const on = FAV.has(t.id);
     return `<div class="card">
+      <button class="star ${on?'on':''}" data-fav="${esc(t.id)}" title="${on?'Убрать из избранного':'В избранное'}">${on?'★':'☆'}</button>
       <h3>${esc(t.title)}</h3>
       <div class="org">${esc(t.org)}</div>
       <div class="meta">
@@ -215,6 +236,7 @@ function render(){
         <div class="sum">${money(t.amount)}</div>
       </div>
       <div class="tags">
+        ${t.gone?'<span class="tag gone">уже нет на порталах</span>':''}
         ${isNew(t)?'<span class="tag new">новый</span>':''}
         ${t.niches.map(n=>`<span class="tag n">${esc(n)}</span>`).join('')}
         <span class="tag">📍 ${esc(place(t))}</span>
@@ -227,6 +249,8 @@ function render(){
       </div>
     </div>`;}).join('');
   document.querySelectorAll('[data-draft]').forEach(b=>b.onclick=()=>openDraft(b.dataset.draft));
+  document.querySelectorAll('[data-fav]').forEach(b=>b.onclick=()=>{ const id=b.dataset.fav;
+    const t = DATA.tenders.find(x=>x.id===id) || FAV.all()[id]; if (t) FAV.toggle(t); render(); });
   $('#more').style.display = a.length>shown ? '' : 'none';
 }
 
@@ -240,7 +264,7 @@ $('#saveSettings').onclick=()=>{ const v={}; document.querySelectorAll('#setting
 
 // ---- черновик
 function openDraft(id){
-  current = DATA.tenders.find(t=>t.id===id);
+  current = DATA.tenders.find(t=>t.id===id) || FAV.all()[id];
   $('#dTender').innerHTML = `<b>${esc(current.title)}</b><br>${esc(current.org)} · ${money(current.amount)} · до ${fmtDate(current.deadline)}<br><a href="${esc(current.url)}" target="_blank" rel="noopener">Страница тендера</a>`;
   $('#dReq').value=''; $('#dPrice').value=''; $('#dOut').textContent='Здесь появится черновик. Цену и подачу с ЭЦП на портале делаешь ты.';
   draft.showModal();
