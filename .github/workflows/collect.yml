@@ -1,0 +1,45 @@
+name: Сбор тендеров
+
+on:
+  schedule:
+    # 08:07, 11:07, 14:07, 17:07, 20:07 по Бишкеку (UTC+6)
+    - cron: "7 2,5,8,11,14 * * *"
+  workflow_dispatch: {}
+
+permissions:
+  contents: write
+
+concurrency:
+  group: collect
+  cancel-in-progress: false
+
+jobs:
+  collect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Собрать тендеры и отправить в Telegram
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          SITE_URL: ${{ vars.SITE_URL }}
+        run: python collector/collect.py
+
+      - name: Сохранить данные
+        if: always()
+        run: |
+          git config user.name "tender-bot"
+          git config user.email "tender-bot@users.noreply.github.com"
+          git add docs/data.json data/seen.json 2>/dev/null || true
+          if git diff --cached --quiet; then
+            echo "Изменений нет"
+          else
+            git commit -m "Обновление тендеров $(TZ=Asia/Bishkek date '+%d.%m.%Y %H:%M')"
+            git push
+          fi

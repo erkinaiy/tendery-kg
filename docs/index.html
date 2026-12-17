@@ -1,0 +1,287 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Тендеры КР — мои ниши</title>
+<style>
+  :root{
+    --bg:#0f1115; --card:#191c22; --card2:#20242c; --line:#2b303a;
+    --text:#eef0f4; --muted:#9aa2b1; --accent:#7b9cff; --accent2:#5b7cf0;
+    --ok:#44c38a; --warn:#f0b24a; --bad:#ef6b6b; --r:18px;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--text);font:15px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Arial,sans-serif}
+  header{padding:18px 16px 8px;max-width:980px;margin:0 auto}
+  h1{font-size:24px;margin:0 0 4px}
+  .sub{color:var(--muted);font-size:13px}
+  main{max-width:980px;margin:0 auto;padding:0 16px 80px}
+  .row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+  .tabs{margin:14px 0 10px}
+  .chip{border:1px solid var(--line);background:var(--card);color:var(--text);border-radius:999px;padding:8px 14px;cursor:pointer;font-size:14px;white-space:nowrap}
+  .chip.on{background:var(--accent);border-color:var(--accent);color:#0c1020}
+  .chip small{opacity:.75;margin-left:4px}
+  .panel{background:var(--card);border:1px solid var(--line);border-radius:var(--r);padding:14px;margin:10px 0}
+  .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:10px}
+  label{font-size:12px;color:var(--muted);display:block;margin-bottom:4px}
+  input,select,textarea{width:100%;background:var(--card2);border:1px solid var(--line);color:var(--text);border-radius:12px;padding:9px 11px;font:inherit}
+  textarea{min-height:90px;resize:vertical}
+  .btn{background:var(--accent2);color:#fff;border:0;border-radius:12px;padding:10px 14px;cursor:pointer;font:inherit;font-weight:600}
+  .btn.ghost{background:transparent;border:1px solid var(--line);color:var(--text);font-weight:500}
+  .btn:disabled{opacity:.5;cursor:default}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:var(--r);padding:16px;margin:10px 0}
+  .card h3{margin:0 0 6px;font-size:17px;line-height:1.35}
+  .org{color:var(--muted);font-size:14px}
+  .meta{display:flex;justify-content:space-between;align-items:flex-end;gap:10px;margin-top:12px;flex-wrap:wrap}
+  .dl small{color:var(--muted);display:block;font-size:12px}
+  .sum{font-weight:700;font-size:18px}
+  .tags{display:flex;gap:6px;flex-wrap:wrap;margin-top:10px}
+  .tag{font-size:12px;border-radius:999px;padding:3px 9px;background:var(--card2);color:var(--muted);border:1px solid var(--line)}
+  .tag.n{color:#cdd8ff;border-color:#3a4a80}
+  .tag.new{color:#0c1020;background:var(--ok);border-color:var(--ok)}
+  .soon{color:var(--warn)} .urgent{color:var(--bad)}
+  .actions{display:flex;gap:8px;margin-top:12px;flex-wrap:wrap}
+  a{color:var(--accent)}
+  .muted{color:var(--muted)}
+  .empty{text-align:center;color:var(--muted);padding:40px 10px}
+  dialog{background:var(--card);color:var(--text);border:1px solid var(--line);border-radius:var(--r);width:min(760px,96vw);max-height:92vh;padding:18px}
+  dialog::backdrop{background:rgba(0,0,0,.6)}
+  .out{white-space:pre-wrap;background:var(--card2);border:1px solid var(--line);border-radius:12px;padding:12px;min-height:60px;margin-top:10px;font-size:14px}
+  .status span{margin-right:10px}
+  .ok{color:var(--ok)} .err{color:var(--bad)}
+  .top-actions{display:flex;gap:8px;margin-top:8px}
+</style>
+</head>
+<body>
+<header>
+  <h1>Тендеры КР</h1>
+  <div class="sub" id="updated">Загрузка…</div>
+  <div class="sub status" id="portals"></div>
+  <div class="top-actions">
+    <button class="btn ghost" id="openSettings">⚙️ Мои реквизиты и ключ ИИ</button>
+  </div>
+</header>
+<main>
+  <div class="row tabs" id="tabs"></div>
+
+  <div class="panel">
+    <div class="grid">
+      <div><label>Поиск по названию и заказчику</label><input id="q" placeholder="например: бумага А4"></div>
+      <div><label>Регион</label><select id="region"></select></div>
+      <div><label>Бюджет от, сом</label><input id="minB" type="number" min="0" placeholder="0"></div>
+      <div><label>Бюджет до, сом</label><input id="maxB" type="number" min="0" placeholder="без ограничения"></div>
+      <div><label>Осталось дней на подачу, не меньше</label><input id="minD" type="number" min="0" placeholder="0"></div>
+      <div><label>Сортировка</label>
+        <select id="sort">
+          <option value="deadline">Срок подачи: ближе</option>
+          <option value="new">Сначала новые</option>
+          <option value="sumDesc">Цена: от высокой к низкой</option>
+          <option value="sumAsc">Цена: от низкой к высокой</option>
+        </select></div>
+    </div>
+    <div class="row" id="nicheChips" style="margin-top:10px"></div>
+  </div>
+
+  <div class="muted" id="count"></div>
+  <div id="list"></div>
+  <div style="text-align:center"><button class="btn ghost" id="more" style="display:none">Показать ещё</button></div>
+</main>
+
+<dialog id="settings">
+  <h2 style="margin-top:0">Мои реквизиты и ключ ИИ</h2>
+  <p class="muted">Всё хранится только в этом браузере, на этом устройстве. На сайт и в GitHub не уходит.</p>
+  <div class="grid">
+    <div><label>Название поставщика (ИП / ОсОО)</label><input data-k="name"></div>
+    <div><label>ИНН</label><input data-k="inn"></div>
+    <div><label>Руководитель (ФИО, должность)</label><input data-k="director"></div>
+    <div><label>Телефон</label><input data-k="phone"></div>
+    <div><label>Email</label><input data-k="email"></div>
+    <div><label>Адрес</label><input data-k="address"></div>
+  </div>
+  <div style="margin-top:10px"><label>Коротко о компании: что поставляете, опыт, сроки доставки</label><textarea data-k="about"></textarea></div>
+  <div class="grid" style="margin-top:10px">
+    <div><label>Ключ Gemini API (необязательно)</label><input data-k="geminiKey" type="password" placeholder="AIza…"></div>
+    <div><label>Модель Gemini</label><input data-k="geminiModel" placeholder="gemini-2.5-flash"></div>
+  </div>
+  <div class="actions"><button class="btn" id="saveSettings">Сохранить</button><button class="btn ghost" onclick="settings.close()">Закрыть</button></div>
+</dialog>
+
+<dialog id="draft">
+  <h2 style="margin-top:0">Черновик заявки</h2>
+  <div id="dTender" class="muted"></div>
+  <div style="margin-top:10px"><label>Требования из тендера (скопируй со страницы тендера: состав лотов, документы, сроки; необязательно)</label><textarea id="dReq"></textarea></div>
+  <div class="grid" style="margin-top:10px">
+    <div><label>Твоя цена, сом (можно оставить пустой)</label><input id="dPrice" type="number" min="0"></div>
+  </div>
+  <div class="actions">
+    <button class="btn" id="dGen">✨ Сделать черновик (Gemini)</button>
+    <button class="btn ghost" id="dCopyPrompt">📋 Скопировать промт для Claude</button>
+    <button class="btn ghost" id="dCopyOut">Скопировать черновик</button>
+    <button class="btn ghost" onclick="draft.close()">Закрыть</button>
+  </div>
+  <div class="out" id="dOut">Здесь появится черновик. Цену и подачу с ЭЦП на портале делаешь ты.</div>
+</dialog>
+
+<script>
+const $ = s => document.querySelector(s);
+const LS = {
+  get(){ try{return JSON.parse(localStorage.getItem('tkg_settings')||'{}')}catch(e){return {}} },
+  set(v){ localStorage.setItem('tkg_settings', JSON.stringify(v)) }
+};
+let DATA = null, tab = 'mine', niche = null, shown = 50, current = null;
+
+const money = a => a==null ? 'сумма не указана' : Math.round(a).toLocaleString('ru-RU').replace(/,/g,' ') + ' сом';
+const daysLeft = t => t.deadline ? (new Date(t.deadline) - Date.now())/864e5 : null;
+const fmtDate = s => s ? new Date(s).toLocaleString('ru-RU',{day:'2-digit',month:'2-digit',year:'numeric',hour:'2-digit',minute:'2-digit',timeZone:'Asia/Bishkek'}) : '—';
+const isNew = t => t.first_seen && (Date.now() - new Date(t.first_seen)) < 864e5;
+const esc = s => String(s??'').replace(/[&<>"]/g, c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+
+async function load(){
+  const r = await fetch('data.json?'+Date.now());
+  DATA = await r.json();
+  $('#updated').textContent = 'Обновлено: ' + fmtDate(DATA.updated) + ' (по Бишкеку). Проверка каждые 3 часа днём.';
+  $('#portals').innerHTML = Object.entries(DATA.portals||{}).map(([k,v]) =>
+    `<span class="${v.ok?'ok':'err'}">${v.ok?'●':'✕'} ${esc(k)}${v.ok?' · '+v.count:' · не ответил'}</span>`).join('');
+  $('#region').innerHTML = '<option value="">Все регионы</option>' + DATA.regions.map(r=>`<option>${esc(r)}</option>`).join('');
+  $('#nicheChips').innerHTML = DATA.niches.map(n=>`<button class="chip" data-n="${esc(n)}">${esc(n)}</button>`).join('');
+  document.querySelectorAll('#nicheChips .chip').forEach(b=>b.onclick=()=>{ niche = niche===b.dataset.n?null:b.dataset.n; shown=50; render(); });
+  render();
+}
+
+function filtered(){
+  const q = $('#q').value.trim().toLowerCase();
+  const reg = $('#region').value, minB = +$('#minB').value||0, maxB = +$('#maxB').value||0, minD = +$('#minD').value||0;
+  let a = DATA.tenders.filter(t=>{
+    if (tab==='mine' && !t.niches.length) return false;
+    if (tab==='new' && !(isNew(t) && t.niches.length)) return false;
+    if (niche && !t.niches.includes(niche)) return false;
+    if (q && !(t.title+' '+t.org+' '+t.number).toLowerCase().includes(q)) return false;
+    if (reg && t.region!==reg) return false;
+    if (minB && t.amount!=null && t.amount<minB) return false;
+    if (maxB && t.amount!=null && t.amount>maxB) return false;
+    const d = daysLeft(t); if (minD && d!=null && d<minD) return false;
+    return true;
+  });
+  const s = $('#sort').value;
+  const by = {
+    deadline:(x,y)=>(x.deadline||'9').localeCompare(y.deadline||'9'),
+    new:(x,y)=>(y.first_seen||'').localeCompare(x.first_seen||'') || (y.published||'').localeCompare(x.published||''),
+    sumDesc:(x,y)=>(y.amount??-1)-(x.amount??-1),
+    sumAsc:(x,y)=>(x.amount??1e18)-(y.amount??1e18),
+  }[s];
+  return a.sort(by);
+}
+
+function renderTabs(){
+  const all = DATA.tenders.length, mine = DATA.tenders.filter(t=>t.niches.length).length,
+        nw = DATA.tenders.filter(t=>t.niches.length && isNew(t)).length;
+  $('#tabs').innerHTML = [['mine','Мои ниши',mine],['new','Новые за сутки',nw],['all','Все',all]]
+    .map(([k,l,c])=>`<button class="chip ${tab===k?'on':''}" data-t="${k}">${l}<small>${c}</small></button>`).join('');
+  document.querySelectorAll('#tabs .chip').forEach(b=>b.onclick=()=>{tab=b.dataset.t; shown=50; render();});
+  document.querySelectorAll('#nicheChips .chip').forEach(b=>b.classList.toggle('on', b.dataset.n===niche));
+}
+
+function render(){
+  renderTabs();
+  const a = filtered();
+  $('#count').textContent = 'Найдено: ' + a.length;
+  if (!a.length){ $('#list').innerHTML = '<div class="empty">Ничего не нашлось. Попробуй убрать фильтры или открыть вкладку «Все».</div>'; $('#more').style.display='none'; return; }
+  $('#list').innerHTML = a.slice(0,shown).map((t,i)=>{
+    const d = daysLeft(t), cls = d!=null && d<2 ? 'urgent' : d!=null && d<4 ? 'soon' : '';
+    return `<div class="card">
+      <h3>${esc(t.title)}</h3>
+      <div class="org">${esc(t.org)}</div>
+      <div class="meta">
+        <div class="dl"><small>Подать до</small><b>${fmtDate(t.deadline)}</b>
+          <small class="${cls}">${d!=null?'осталось '+Math.max(0,Math.floor(d))+' дн.':''}</small></div>
+        <div class="sum">${money(t.amount)}</div>
+      </div>
+      <div class="tags">
+        ${isNew(t)?'<span class="tag new">новый</span>':''}
+        ${t.niches.map(n=>`<span class="tag n">${esc(n)}</span>`).join('')}
+        <span class="tag">📍 ${esc(t.region)}</span>
+        <span class="tag">${esc(t.portal)}</span>
+        ${t.number?`<span class="tag">№ ${esc(t.number)}</span>`:''}
+      </div>
+      <div class="actions">
+        <a class="btn ghost" href="${esc(t.url)}" target="_blank" rel="noopener">Открыть на портале</a>
+        <button class="btn" data-draft="${esc(t.id)}">Черновик заявки</button>
+      </div>
+    </div>`;}).join('');
+  document.querySelectorAll('[data-draft]').forEach(b=>b.onclick=()=>openDraft(b.dataset.draft));
+  $('#more').style.display = a.length>shown ? '' : 'none';
+}
+
+['#q','#region','#minB','#maxB','#minD','#sort'].forEach(s=>$(s).addEventListener('input',()=>{shown=50;render();}));
+$('#more').onclick=()=>{shown+=50;render();};
+
+// ---- настройки
+$('#openSettings').onclick=()=>{ const v=LS.get(); document.querySelectorAll('#settings [data-k]').forEach(i=>i.value=v[i.dataset.k]||''); settings.showModal(); };
+$('#saveSettings').onclick=()=>{ const v={}; document.querySelectorAll('#settings [data-k]').forEach(i=>v[i.dataset.k]=i.value.trim()); LS.set(v); settings.close(); };
+
+// ---- черновик
+function openDraft(id){
+  current = DATA.tenders.find(t=>t.id===id);
+  $('#dTender').innerHTML = `<b>${esc(current.title)}</b><br>${esc(current.org)} · ${money(current.amount)} · до ${fmtDate(current.deadline)}<br><a href="${esc(current.url)}" target="_blank" rel="noopener">Страница тендера</a>`;
+  $('#dReq').value=''; $('#dPrice').value=''; $('#dOut').textContent='Здесь появится черновик. Цену и подачу с ЭЦП на портале делаешь ты.';
+  draft.showModal();
+}
+
+function buildPrompt(){
+  const s = LS.get(), t = current, price = $('#dPrice').value;
+  return `Ты помощник поставщика в государственных закупках Кыргызской Республики. Пиши по-русски, просто и по делу.
+
+ТЕНДЕР
+Название: ${t.title}
+Заказчик: ${t.org}
+Номер: ${t.number || '—'}
+Портал: ${t.portal}
+Ссылка: ${t.url}
+Плановая сумма: ${money(t.amount)}
+Срок подачи: ${fmtDate(t.deadline)}
+Регион: ${t.region}
+Требования из тендера (вставлены поставщиком):
+${$('#dReq').value.trim() || '(не вставлены — опирайся только на название и общие правила госзакупок КР)'}
+
+ПОСТАВЩИК
+Название: ${s.name||'[НАЗВАНИЕ]'}
+ИНН: ${s.inn||'[ИНН]'}
+Руководитель: ${s.director||'[ФИО, ДОЛЖНОСТЬ]'}
+Телефон: ${s.phone||'[ТЕЛЕФОН]'}  Email: ${s.email||'[EMAIL]'}
+Адрес: ${s.address||'[АДРЕС]'}
+О компании: ${s.about||'—'}
+
+ЦЕНА: ${price ? price + ' сом' : 'не указана — оставь в тексте [ЦЕНА], не придумывай цену'}
+
+СДЕЛАЙ:
+1. Коротко, в 2–3 предложениях: что закупают и что важно для поставщика.
+2. Описание (техническое предложение) поставки: товары, соответствие требованиям, сроки и условия поставки, гарантия. Используй только данные выше. Чего не знаешь — пиши [УТОЧНИТЬ].
+3. Список документов для подачи: сначала те, что прямо указаны в требованиях, затем обычные для госзакупок КР (с пометкой «проверь на портале»).
+4. Текст заявки (сопроводительного письма) от имени поставщика с реквизитами.
+5. Чек-лист перед подачей на портале (подпись ЭЦП ставит поставщик сам).
+Не выдумывай факты, номера документов и цены.`;
+}
+
+$('#dCopyPrompt').onclick=async()=>{ await navigator.clipboard.writeText(buildPrompt()); $('#dOut').textContent='Промт скопирован. Вставь его в Claude.'; };
+$('#dCopyOut').onclick=async()=>{ await navigator.clipboard.writeText($('#dOut').textContent); };
+$('#dGen').onclick=async()=>{
+  const s = LS.get();
+  if (!s.geminiKey){ $('#dOut').textContent='Нет ключа Gemini. Добавь его в «Мои реквизиты и ключ ИИ» или нажми «Скопировать промт для Claude».'; return; }
+  const model = s.geminiModel || 'gemini-2.5-flash';
+  $('#dGen').disabled=true; $('#dOut').textContent='Пишу черновик…';
+  try{
+    const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`,{
+      method:'POST', headers:{'Content-Type':'application/json','x-goog-api-key':s.geminiKey},
+      body: JSON.stringify({contents:[{parts:[{text:buildPrompt()}]}]})
+    });
+    const j = await r.json();
+    if (!r.ok) throw new Error((j.error && j.error.message) || r.status);
+    $('#dOut').textContent = (j.candidates?.[0]?.content?.parts||[]).map(p=>p.text||'').join('') || 'Пустой ответ, попробуй ещё раз.';
+  }catch(e){ $('#dOut').textContent='Gemini не ответил: '+e.message+'\nМожно нажать «Скопировать промт для Claude».'; }
+  $('#dGen').disabled=false;
+};
+
+load().catch(e=>{ $('#updated').textContent='Данных пока нет: первый сбор ещё не прошёл.'; });
+</script>
+</body>
+</html>

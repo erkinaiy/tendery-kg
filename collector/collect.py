@@ -1,0 +1,529 @@
+#!/usr/bin/env python3
+"""Сборщик тендеров с порталов госзакупок Кыргызстана.
+
+Читает только публичные списки (без входа), фильтрует по нишам из config.json,
+сохраняет docs/data.json для сайта и присылает новые тендеры в Telegram.
+Работает на чистом Python 3 без сторонних библиотек.
+"""
+import html
+import http.cookiejar
+import json
+import os
+import re
+import ssl
+import sys
+import time
+import urllib.parse
+import urllib.request
+from datetime import datetime, timedelta, timezone
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+BISHKEK = timezone(timedelta(hours=6))
+NOW = datetime.now(BISHKEK)
+UA = "Mozilla/5.0 (tendery-kg personal tender digest)"
+TIMEOUT = 40
+PAUSE = 1.0  # пауза между запросами, чтобы не нагружать порталы
+
+
+def log(*a):
+    print(*a, flush=True)
+
+
+# ---------------------------------------------------------------- HTTP
+
+SSL_HOSTS = ["goszakupki.okmot.kg", "zakupki.gov.kg", "zakupki.okmot.kg", "tenders.kg"]
+
+
+def add_missing_intermediate(ctx, host):
+    """Некоторые порталы не отдают промежуточный сертификат.
+    Тогда скачиваем его по адресу из самого сертификата (AIA) и добавляем.
+    Проверка сертификатов при этом остаётся включённой."""
+    import socket
+    try:
+        with socket.create_connection((host, 443), timeout=20) as sock:
+            with ctx.wrap_socket(sock, server_hostname=host):
+                return
+    except ssl.SSLCertVerificationError:
+        pass
+    except Exception as e:  # noqa: BLE001
+        log(f"{host}: проверка сертификата не удалась ({type(e).__name__})")
+        return
+    try:
+        pem = ssl.get_server_certificate((host, 443), timeout=20)
+        der = ssl.PEM_cert_to_DER_cert(pem)
+        urls = re.findall(rb"http://[\x21-\x7e]+?\.(?:crt|cer)", der)
+        for u in urls:
+            with urllib.request.urlopen(u.decode(), timeout=20) as r:
+                blob = r.read()
+            ca_pem = blob.decode() if blob.startswith(b"-----") else ssl.DER_cert_to_PEM_cert(blob)
+            ctx.load_verify_locations(cadata=ca_pem)
+            log(f"{host}: добавил промежуточный сертификат")
+            return
+        log(f"{host}: адрес промежуточного сертификата не найден")
+    except Exception as e:  # noqa: BLE001
+        log(f"{host}: не смог добавить сертификат ({type(e).__name__})")
+
+
+def make_opener():
+    ctx = ssl.create_default_context()
+    for h in SSL_HOSTS:
+        add_missing_intermediate(ctx, h)
+    jar = http.cookiejar.CookieJar()
+    return urllib.request.build_opener(
+        urllib.request.HTTPSHandler(context=ctx),
+        urllib.request.HTTPCookieProcessor(jar),
+    )
+
+
+def fetch(opener, url, data=None, headers=None):
+    h = {"User-Agent": UA, "Accept-Language": "ru"}
+    if headers:
+        h.update(headers)
+    body = None
+    if data is not None:
+        body = urllib.parse.urlencode(data).encode("utf-8")
+        h.setdefault("Content-Type", "application/x-www-form-urlencoded; charset=UTF-8")
+    req = urllib.request.Request(url, data=body, headers=h)
+    last = None
+    for attempt in range(3):
+        try:
+            with opener.open(req, timeout=TIMEOUT) as r:
+                raw = r.read()
+                charset = r.headers.get_content_charset() or "utf-8"
+                time.sleep(PAUSE)
+                return raw.decode(charset, errors="replace")
+        except Exception as e:  # noqa: BLE001
+            last = e
+            time.sleep(3 * (attempt + 1))
+    raise last
+
+
+# ---------------------------------------------------------------- helpers
+
+def clean(s):
+    if s is None:
+        return ""
+    s = re.sub(r"<[^>]+>", " ", str(s))
+    s = html.unescape(s)
+    return re.sub(r"\s+", " ", s).strip()
+
+
+def parse_amount(s):
+    if s is None:
+        return None
+    if isinstance(s, (int, float)):
+        return float(s)
+    t = clean(s).replace("\u00a0", "").replace(" ", "")
+    t = re.sub(r"[^\d.,]", "", t)
+    if not t:
+        return None
+    if "," in t and "." in t:
+        t = t.replace(",", "")
+    else:
+        t = t.replace(",", ".")
+    try:
+        return float(t)
+    except ValueError:
+        return None
+
+
+def parse_date(s):
+    s = clean(s)
+    for fmt in ("%d.%m.%Y %H:%M", "%d.%m.%Y %H:%M:%S", "%d.%m.%Y",
+                "%Y-%m-%d %H:%M", "%Y-%m-%d %H:%M:%S", "%Y-%m-%dT%H:%M:%S"):
+        try:
+            return datetime.strptime(s[:19] if "T" in s else s, fmt).replace(tzinfo=BISHKEK)
+        except ValueError:
+            continue
+    m = re.search(r"(\d{2}\.\d{2}\.\d{4})(?:\s+(\d{2}:\d{2}))?", s)
+    if m:
+        return parse_date((m.group(1) + " " + (m.group(2) or "00:00")).strip())
+    return None
+
+
+def iso(d):
+    return d.isoformat(timespec="minutes") if d else None
+
+
+# ---------------------------------------------------------------- регионы
+
+REGIONS = [
+    ("Бишкек", ["бишкек"]),
+    ("Ош (город)", ["г. ош", "г.ош", "города ош", "мэрии ош", "город ош"]),
+    ("Чуйская", ["чуй", "сокулук", "аламедин", "ысык-ата", "кант", "токмок", "кемин", "жайыл", "кара-балт", "москов", "панфилов", "чон-арык"]),
+    ("Иссык-Кульская", ["иссык", "ысык-көл", "ысык-кол", "каракол", "балыкч", "чолпон-ата", "тюп", "түп", "джети-огуз", "жети-огуз"]),
+    ("Нарынская", ["нарын", "ат-баш", "кочкор", "ак-талаа", "жумгал"]),
+    ("Таласская", ["талас", "бакай-ата", "кара-буур"]),
+    ("Джалал-Абадская", ["джалал", "жалал", "таш-кумыр", "кара-куль", "майлуу", "базар-коргон", "сузак", "ноокен", "аксы", "токтогул", "чаткал", "тогуз-торо", "ала-бук"]),
+    ("Ошская", ["ошск", "ош облус", "узген", "өзгөн", "кара-суу", "ноокат", "алай", "араван", "кара-кулжа", "чон-алай"]),
+    ("Баткенская", ["баткен", "кызыл-кия", "сулюкта", "лейлек", "кадамжай"]),
+]
+
+
+def detect_region(*texts):
+    t = " ".join(x for x in texts if x).lower()
+    for name, keys in REGIONS:
+        for k in keys:
+            if re.search(r"(?<![а-яёөүңa-z])" + re.escape(k), t):
+                return name
+    return "Не определён"
+
+
+# ---------------------------------------------------------------- порталы
+
+def collect_goszakupki_api(opener, lookback):
+    """goszakupki.okmot.kg — публичный JSON."""
+    base = "https://goszakupki.okmot.kg"
+    out = []
+    for page in range(0, 40):
+        url = f"{base}/api/public_tender/published?first={page}&rows=500"
+        j = json.loads(fetch(opener, url, headers={"Accept": "application/json"}))
+        items = j.get("content") or []
+        if not items:
+            break
+        oldest = None
+        for x in items:
+            pub = parse_date(x.get("datePublished"))
+            oldest = pub if oldest is None or (pub and pub < oldest) else oldest
+            out.append({
+                "portal": "goszakupki.okmot.kg",
+                "id": f"gz-{x.get('id')}",
+                "number": str(x.get("number") or ""),
+                "title": clean(x.get("name")),
+                "org": clean(x.get("companyName")),
+                "kind": x.get("type"),
+                "method": x.get("method"),
+                "amount": parse_amount(x.get("amount")),
+                "published": iso(pub),
+                "deadline": iso(parse_date(x.get("dateContest"))),
+                "url": f"{base}/public/order/view/{x.get('id')}",
+            })
+        if j.get("last") or (oldest and oldest < lookback):
+            break
+    return out
+
+
+def collect_primefaces(opener, host, lookback):
+    """zakupki.gov.kg и zakupki.okmot.kg — публичная таблица объявлений."""
+    base = f"https://{host}"
+    list_url = f"{base}/popp/view/order/list.xhtml"
+    page_html = fetch(opener, list_url)
+    m = re.search(r'id="([\w:]+:table)"', page_html)
+    if not m:
+        raise RuntimeError("не нашёл таблицу на странице списка")
+    table_id = m.group(1)
+    form_id = table_id.split(":")[0]
+    fm = re.search(r'<form id="%s"[^>]*action="([^"]+)"' % re.escape(form_id), page_html)
+    action = urllib.parse.urljoin(list_url, html.unescape(fm.group(1))) if fm else list_url
+    vm = re.search(r'name="javax\.faces\.ViewState"[^>]*value="([^"]+)"', page_html) or \
+        re.search(r'value="([^"]+)"[^>]*name="javax\.faces\.ViewState"', page_html)
+    if not vm:
+        raise RuntimeError("не нашёл ViewState")
+    view_state = html.unescape(vm.group(1))
+
+    rows_per = 200
+    out = []
+    seen = set()
+    for first in range(0, 30000, rows_per):
+        data = {
+            "javax.faces.partial.ajax": "true",
+            "javax.faces.source": table_id,
+            "javax.faces.partial.execute": table_id,
+            "javax.faces.partial.render": table_id,
+            table_id: table_id,
+            f"{table_id}_pagination": "true",
+            f"{table_id}_first": str(first),
+            f"{table_id}_rows": str(rows_per),
+            f"{table_id}_encodeFeature": "true",
+            form_id: form_id,
+            "javax.faces.ViewState": view_state,
+        }
+        resp = fetch(opener, action, data=data, headers={
+            "Faces-Request": "partial/ajax",
+            "X-Requested-With": "XMLHttpRequest",
+        })
+        chunks = resp.split("<tr data-ri=")[1:]
+        if not chunks:
+            break
+        new_here = 0
+        oldest = None
+        for ch in chunks:
+            idm = re.search(r"view\.xhtml\?id=(\d+)", ch) or re.search(r'data-rk="(\d+)"', ch)
+            cells = [clean(c) for c in re.findall(r'<td role="gridcell"[^>]*>([\s\S]*?)</td>', ch)]
+            if not idm or len(cells) < 9:
+                continue
+            tid = idm.group(1)
+            if tid in seen:
+                continue
+            seen.add(tid)
+            new_here += 1
+            pub = parse_date(cells[7])
+            oldest = pub if oldest is None or (pub and pub < oldest) else oldest
+            out.append({
+                "portal": host,
+                "id": f"{host.split('.')[1][:2]}-{tid}",
+                "number": re.sub(r"^№\s*", "", cells[0]),
+                "title": cells[3],
+                "org": cells[1],
+                "kind": cells[2],
+                "method": cells[5],
+                "amount": parse_amount(cells[6]),
+                "published": iso(pub),
+                "deadline": iso(parse_date(cells[8])),
+                "url": f"{base}/popp/view/order/view.xhtml?id={tid}",
+            })
+        if new_here == 0 or (oldest and oldest < lookback):
+            break
+    return out
+
+
+def collect_tenders_kg(opener, lookback):
+    """tenders.kg — гостевой список объявлений (без суммы)."""
+    base = "https://tenders.kg"
+    fetch(opener, f"{base}/menu.php")
+    out = []
+    seen = set()
+    flt = urllib.parse.quote("(status~equals~published)")
+    for page in range(1, 15):
+        resp = fetch(opener, f"{base}/Announcements_list.php?f={flt}&pagesize=200&goto={page}")
+        keys = list(dict.fromkeys(re.findall(r"Announcements_view\.php\?editid1=(\d+)", resp)))
+        fresh = [k for k in keys if k not in seen]
+        if not fresh:
+            break
+        rids = re.findall(r'id="edit(\d+)_Header"', resp)
+
+        def field(rid, name):
+            fm = re.search(r'id="edit%s_%s"[^>]*val="([^"]*)"' % (rid, name), resp)
+            if fm:
+                return clean(fm.group(1))
+            fm = re.search(r'id="edit%s_%s"[^>]*>([\s\S]*?)</' % (rid, name), resp)
+            return clean(fm.group(1)) if fm else ""
+
+        for rid in rids:
+            seg_start = resp.find(f'id="edit{rid}_Header"')
+            km = re.search(r"Announcements_view\.php\?editid1=(\d+)", resp[max(0, seg_start - 3000):seg_start + 3000])
+            if not km or km.group(1) in seen:
+                continue
+            key = km.group(1)
+            seen.add(key)
+            out.append({
+                "portal": "tenders.kg",
+                "id": f"tk-{key}",
+                "number": "№" + key,
+                "title": field(rid, "Header"),
+                "org": field(rid, "Organization"),
+                "kind": field(rid, "AnnouncementType") or field(rid, "Category"),
+                "method": "",
+                "amount": None,
+                "published": iso(parse_date(field(rid, "PublishDate"))),
+                "deadline": iso(parse_date(field(rid, "Deadline"))),
+                "location": field(rid, "Location"),
+                "url": f"{base}/Announcements_view.php?editid1={key}",
+            })
+        if len(keys) < 200:
+            break
+    return out
+
+
+PORTALS = [
+    ("goszakupki.okmot.kg", lambda o, lb: collect_goszakupki_api(o, lb)),
+    ("zakupki.gov.kg", lambda o, lb: collect_primefaces(o, "zakupki.gov.kg", lb)),
+    ("zakupki.okmot.kg", lambda o, lb: collect_primefaces(o, "zakupki.okmot.kg", lb)),
+    ("tenders.kg", lambda o, lb: collect_tenders_kg(o, lb)),
+]
+
+
+# ---------------------------------------------------------------- ниши и фильтры
+
+def norm(s):
+    return (s or "").lower().replace("ё", "е")
+
+
+def build_matchers(config):
+    out = {}
+    for niche, words in config.get("niches", {}).items():
+        pats = []
+        for w in words:
+            w = norm(w).strip()
+            if not w:
+                continue
+            parts = [re.escape(p) + r"[а-яa-z0-9.\-]*" for p in w.split()]
+            pats.append(r"(?<![а-яa-z0-9])" + r"\s+".join(parts))
+        if pats:
+            out[niche] = re.compile("|".join(pats))
+    return out
+
+
+def match_niches(t, matchers, exclude):
+    text = norm(t["title"])
+    if any(norm(x) in text for x in exclude):
+        return []
+    return [n for n, rx in matchers.items() if rx.search(text)]
+
+
+def days_left(t):
+    if not t.get("deadline"):
+        return None
+    d = datetime.fromisoformat(t["deadline"])
+    return (d - NOW).total_seconds() / 86400
+
+
+def passes_filters(t, f):
+    amt = t.get("amount")
+    if f.get("min_budget") and amt is not None and amt < f["min_budget"]:
+        return False
+    if f.get("max_budget") and amt is not None and amt > f["max_budget"]:
+        return False
+    regs = f.get("regions") or []
+    if regs and not any(norm(r) in norm(t["region"]) for r in regs):
+        return False
+    dl = days_left(t)
+    if f.get("min_days_left") and dl is not None and dl < f["min_days_left"]:
+        return False
+    return True
+
+
+# ---------------------------------------------------------------- Telegram
+
+def fmt_money(a):
+    if a is None:
+        return "сумма не указана"
+    return f"{a:,.0f}".replace(",", " ") + " сом"
+
+
+def send_telegram(items):
+    token = os.environ.get("TELEGRAM_BOT_TOKEN", "").strip()
+    chat = os.environ.get("TELEGRAM_CHAT_ID", "").strip()
+    site = os.environ.get("SITE_URL", "").strip()
+    if not token or not chat:
+        log("Telegram: токен или chat id не заданы, уведомления пропущены")
+        return
+    if not items:
+        return
+    opener = urllib.request.build_opener()
+    head = f"🔔 Новые тендеры по твоим нишам: {len(items)}"
+    blocks = []
+    for t in items[:40]:
+        dl = days_left(t)
+        left = f" (осталось {int(dl)} дн.)" if dl is not None and dl >= 0 else ""
+        dline = datetime.fromisoformat(t["deadline"]).strftime("%d.%m.%Y %H:%M") if t.get("deadline") else "—"
+        blocks.append(
+            f"<b>{html.escape(t['title'][:300])}</b>\n"
+            f"{html.escape(t['org'][:150])}\n"
+            f"💰 {fmt_money(t.get('amount'))} · 📍 {html.escape(t['region'])}\n"
+            f"⏳ до {dline}{left}\n"
+            f"🏷 {html.escape(', '.join(t['niches']))}\n"
+            f"<a href=\"{html.escape(t['url'])}\">Открыть на {html.escape(t['portal'])}</a>"
+        )
+    if len(items) > 40:
+        blocks.append(f"…и ещё {len(items) - 40}. Все тендеры на сайте.")
+    if site:
+        blocks.append(f"<a href=\"{html.escape(site)}\">Открыть список на сайте</a>")
+
+    msgs, cur = [], head
+    for b in blocks:
+        if len(cur) + len(b) + 2 > 3800:
+            msgs.append(cur)
+            cur = b
+        else:
+            cur += "\n\n" + b
+    msgs.append(cur)
+    for m in msgs:
+        data = urllib.parse.urlencode({
+            "chat_id": chat, "text": m, "parse_mode": "HTML",
+            "disable_web_page_preview": "true",
+        }).encode()
+        try:
+            opener.open(f"https://api.telegram.org/bot{token}/sendMessage", data=data, timeout=30).read()
+        except Exception as e:  # noqa: BLE001
+            # не печатаем URL: в нём токен
+            log("Telegram: не удалось отправить сообщение:", type(e).__name__)
+        time.sleep(1)
+
+
+# ---------------------------------------------------------------- main
+
+def main():
+    with open(os.path.join(ROOT, "config.json"), encoding="utf-8") as fh:
+        config = json.load(fh)
+    lookback = NOW - timedelta(days=int(config.get("lookback_days", 45)))
+    matchers = build_matchers(config)
+    exclude = config.get("exclude_words", [])
+    filters = config.get("filters", {})
+
+    state_path = os.path.join(ROOT, "data", "seen.json")
+    seen = {}
+    if os.path.exists(state_path):
+        with open(state_path, encoding="utf-8") as fh:
+            seen = json.load(fh)
+    first_run = not seen
+
+    opener = make_opener()
+    all_items, status = [], {}
+    for name, fn in PORTALS:
+        try:
+            items = fn(opener, lookback)
+            status[name] = {"ok": True, "count": len(items)}
+            log(f"{name}: {len(items)} объявлений")
+            all_items.extend(items)
+        except Exception as e:  # noqa: BLE001
+            status[name] = {"ok": False, "error": f"{type(e).__name__}: {str(e)[:200]}"}
+            log(f"{name}: ОШИБКА {type(e).__name__}: {e}")
+
+    active, by_id = [], {}
+    for t in all_items:
+        dl = days_left(t)
+        if dl is not None and dl < 0:
+            continue
+        t["region"] = detect_region(t.get("location"), t.get("org"), t.get("title"))
+        t["niches"] = match_niches(t, matchers, exclude)
+        t.pop("location", None)
+        by_id[t["id"]] = t
+    active = sorted(by_id.values(), key=lambda x: x.get("published") or "", reverse=True)
+
+    new_for_me = []
+    now_s = iso(NOW)
+    for t in active:
+        if t["id"] not in seen:
+            t["first_seen"] = now_s
+            seen[t["id"]] = now_s
+            if t["niches"] and passes_filters(t, filters):
+                new_for_me.append(t)
+        else:
+            t["first_seen"] = seen[t["id"]]
+
+    # чистим старые записи «уже видели» (старше 120 дней)
+    cutoff = iso(NOW - timedelta(days=120))
+    seen = {k: v for k, v in seen.items() if v >= cutoff}
+
+    mine = [t for t in active if t["niches"]]
+    log(f"Активных: {len(active)}, по нишам: {len(mine)}, новых по нишам и фильтрам: {len(new_for_me)}")
+
+    if first_run:
+        log("Первый запуск: запоминаю текущие тендеры, в Telegram шлю только сводку")
+        if new_for_me:
+            new_for_me.sort(key=lambda x: x.get("deadline") or "")
+        send_telegram(new_for_me[:15])
+    else:
+        send_telegram(new_for_me)
+
+    os.makedirs(os.path.join(ROOT, "data"), exist_ok=True)
+    with open(state_path, "w", encoding="utf-8") as fh:
+        json.dump(seen, fh, ensure_ascii=False)
+    site_data = {
+        "updated": now_s,
+        "portals": status,
+        "niches": list(config.get("niches", {}).keys()),
+        "regions": [r for r, _ in REGIONS] + ["Не определён"],
+        "tenders": active,
+    }
+    with open(os.path.join(ROOT, "docs", "data.json"), "w", encoding="utf-8") as fh:
+        json.dump(site_data, fh, ensure_ascii=False, separators=(",", ":"))
+
+    if not any(s["ok"] for s in status.values()):
+        log("Ни один портал не ответил")
+        sys.exit(1)
+
+
+if __name__ == "__main__":
+    main()
