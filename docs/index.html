@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Тендеры КР — мои ниши</title>
+<script src="https://telegram.org/js/telegram-web-app.js"></script>
 <style>
   :root{
     --bg:#0f1115; --card:#191c22; --card2:#20242c; --line:#2b303a;
@@ -55,6 +56,18 @@
   .status span{margin-right:10px}
   .ok{color:var(--ok)} .err{color:var(--bad)}
   .top-actions{display:flex;gap:8px;margin-top:8px}
+  .focusbar{display:flex;justify-content:space-between;align-items:center;gap:10px;background:var(--card2);border:1px solid var(--line);border-radius:12px;padding:10px 12px;margin:10px 0}
+  /* Внутри Telegram: цвета темы Telegram (светлой или тёмной) */
+  html.tg{
+    --bg:var(--tg-theme-secondary-bg-color,#0f1115); --card:var(--tg-theme-bg-color,#191c22);
+    --card2:var(--tg-theme-secondary-bg-color,#20242c); --line:var(--tg-theme-section-separator-color,rgba(127,127,127,.25));
+    --text:var(--tg-theme-text-color,#eef0f4); --muted:var(--tg-theme-hint-color,#9aa2b1);
+    --accent:var(--tg-theme-link-color,#7b9cff); --accent2:var(--tg-theme-button-color,#5b7cf0);
+  }
+  html.tg .btn{color:var(--tg-theme-button-text-color,#fff)}
+  html.tg .chip.on{color:var(--tg-theme-button-text-color,#fff);background:var(--accent2);border-color:var(--accent2)}
+  html.tg .tag.n{color:var(--accent);border-color:var(--accent)}
+  html.tg header{padding-top:10px}
 </style>
 </head>
 <body>
@@ -77,6 +90,7 @@
       <div><label>Бюджет от, сом</label><input id="minB" type="number" min="0" placeholder="0"></div>
       <div><label>Бюджет до, сом</label><input id="maxB" type="number" min="0" placeholder="без ограничения"></div>
       <div><label>Осталось дней на подачу, не меньше</label><input id="minD" type="number" min="0" placeholder="0"></div>
+      <div><label>Скрыть, если в названии есть (через запятую)</label><input id="excl" placeholder="например: пылесос, видеонаблюд"></div>
       <div><label>Сортировка</label>
         <select id="sort">
           <option value="deadline">Срок подачи: ближе</option>
@@ -88,6 +102,7 @@
     <div class="row" id="nicheChips" style="margin-top:10px"></div>
   </div>
 
+  <div id="focusbar"></div>
   <div class="muted" id="count"></div>
   <div id="list"></div>
   <div style="text-align:center"><button class="btn ghost" id="more" style="display:none">Показать ещё</button></div>
@@ -134,12 +149,49 @@ const LS = {
   get(){ try{return JSON.parse(localStorage.getItem('tkg_settings')||'{}')}catch(e){return {}} },
   set(v){ localStorage.setItem('tkg_settings', JSON.stringify(v)) }
 };
+// ---- Telegram Mini App (работает, только когда сайт открыт внутри Telegram)
+const TG = window.Telegram && window.Telegram.WebApp;
+const inTG = !!(TG && TG.initData);
+const CLOUD = inTG && TG.isVersionAtLeast && TG.isVersionAtLeast('6.9') && TG.CloudStorage ? TG.CloudStorage : null;
+const haptic = () => { try{ inTG && TG.HapticFeedback && TG.HapticFeedback.impactOccurred('light'); }catch(e){} };
+if (inTG){
+  document.documentElement.classList.add('tg');
+  TG.ready(); TG.expand();
+  try{ TG.setHeaderColor('secondary_bg_color'); TG.setBackgroundColor('secondary_bg_color'); }catch(e){}
+}
+
 const FAV = {
   all(){ try{return JSON.parse(localStorage.getItem('tkg_fav')||'{}')}catch(e){return {}} },
   save(v){ localStorage.setItem('tkg_fav', JSON.stringify(v)) },
   has(id){ return !!this.all()[id] },
-  toggle(t){ const v=this.all(); if (v[t.id]) delete v[t.id]; else { const {id,title,org,amount,deadline,url,portal,number,region,district,niches,first_seen}=t; v[t.id]={id,title,org,amount,deadline,url,portal,number,region,district,niches:niches||[],first_seen,added:new Date().toISOString()}; } this.save(v); }
+  toggle(t){ const v=this.all(); if (v[t.id]) { delete v[t.id]; if (CLOUD) CLOUD.removeItem('f_'+t.id); }
+    else { const {id,title,org,amount,deadline,url,portal,number,region,district,niches,first_seen}=t;
+      v[t.id]={id,title:String(title||'').slice(0,300),org:String(org||'').slice(0,150),amount,deadline,url,portal,number,region,district,niches:niches||[],first_seen,added:new Date().toISOString()};
+      if (CLOUD) CLOUD.setItem('f_'+t.id, JSON.stringify(v[t.id])); }
+    this.save(v); },
+  // В Telegram избранное хранится в облаке Telegram: одно и то же на телефоне и компьютере
+  syncFromCloud(done){
+    if (!CLOUD) return done && done();
+    CLOUD.getKeys((err, keys)=>{
+      if (err) return done && done();
+      const fk = (keys||[]).filter(k=>k.startsWith('f_'));
+      if (!fk.length){ // облако пустое: загружаем туда то, что есть на этом устройстве
+        Object.values(this.all()).forEach(f=>CLOUD.setItem('f_'+f.id, JSON.stringify(f)));
+        return done && done();
+      }
+      CLOUD.getItems(fk, (err2, vals)=>{
+        if (err2 || !vals) return done && done();
+        const v = {}; Object.values(vals).forEach(x=>{ try{ const f=JSON.parse(x); if (f && f.id) v[f.id]=f; }catch(e){} });
+        this.save(v); done && done();
+      });
+    });
+  }
 };
+const EXCL = {
+  get(){ return localStorage.getItem('tkg_excl')||'' },
+  words(){ return this.get().toLowerCase().replace(/ё/g,'е').split(',').map(w=>w.trim()).filter(Boolean) }
+};
+let focusId = new URLSearchParams(location.search).get('t');
 let DATA = null, tab = 'mine', niche = null, shown = 50, current = null;
 
 const money = a => a==null ? 'сумма не указана' : Math.round(a).toLocaleString('ru-RU').replace(/,/g,' ') + ' сом';
@@ -178,6 +230,11 @@ function filtered(){
   const q = $('#q').value.trim().toLowerCase();
   const reg = $('#region').value, minB = +$('#minB').value||0, maxB = +$('#maxB').value||0, minD = +$('#minD').value||0;
   let src = DATA.tenders;
+  if (focusId){
+    const t = DATA.tenders.find(x=>x.id===focusId) || FAV.all()[focusId];
+    return t ? [DATA.tenders.includes(t) ? t : {...t, gone:true}] : [];
+  }
+  const excl = EXCL.words();
   if (tab==='fav'){
     const fav = FAV.all(), live = new Map(DATA.tenders.map(t=>[t.id,t]));
     src = Object.values(fav).map(f=> live.has(f.id) ? live.get(f.id) : {...f, gone:true});
@@ -187,6 +244,7 @@ function filtered(){
     if (tab==='new' && !(isNew(t) && t.niches.length)) return false;
     if (niche && !t.niches.includes(niche)) return false;
     if (q && !(t.title+' '+t.org+' '+t.number).toLowerCase().includes(q)) return false;
+    if (excl.length && tab!=='fav'){ const tt = t.title.toLowerCase().replace(/ё/g,'е'); if (excl.some(w=>tt.includes(w))) return false; }
     if (reg && t.region!==reg) return false;
     const dist = $('#district').value;
     if (dist==='?' && t.district && t.district!=='Не определён') return false;
@@ -219,6 +277,9 @@ function renderTabs(){
 function render(){
   renderTabs();
   const a = filtered();
+  $('#focusbar').innerHTML = focusId ? `<div class="focusbar"><span>${a.length?'Тендер из уведомления':'Этого тендера уже нет на порталах'}</span><button class="btn ghost" id="showAll">Показать все</button></div>` : '';
+  if (focusId) $('#showAll').onclick = exitFocus;
+  syncTG();
   $('#count').textContent = 'Найдено: ' + a.length;
   if (!a.length){ $('#list').innerHTML = tab==='fav' && !Object.keys(FAV.all()).length
       ? '<div class="empty">Здесь пока пусто. Нажми ☆ на карточке тендера, и он появится тут.</div>'
@@ -250,16 +311,39 @@ function render(){
     </div>`;}).join('');
   document.querySelectorAll('[data-draft]').forEach(b=>b.onclick=()=>openDraft(b.dataset.draft));
   document.querySelectorAll('[data-fav]').forEach(b=>b.onclick=()=>{ const id=b.dataset.fav;
-    const t = DATA.tenders.find(x=>x.id===id) || FAV.all()[id]; if (t) FAV.toggle(t); render(); });
+    const t = DATA.tenders.find(x=>x.id===id) || FAV.all()[id]; if (t) { FAV.toggle(t); haptic(); } render(); });
   $('#more').style.display = a.length>shown ? '' : 'none';
 }
+
+function exitFocus(){ focusId = null; history.replaceState(null,'',location.pathname); shown=50; render(); }
+$('#excl').value = EXCL.get();
+$('#excl').addEventListener('input',()=>{ localStorage.setItem('tkg_excl', $('#excl').value); shown=50; render(); });
+
+// Кнопка «Назад» и большая кнопка внизу экрана Telegram
+function onBack(){ if (draft.open) draft.close(); else if (settings.open) settings.close(); else if (focusId) exitFocus(); syncTG(); }
+function onMain(){
+  if (draft.open) $('#dCopyPrompt').click();
+  else if (focusId){ const a = filtered(); if (a.length) openDraft(a[0].id); }
+  syncTG();
+}
+function syncTG(){
+  if (!inTG) return;
+  const back = draft.open || settings.open || !!focusId;
+  back ? TG.BackButton.show() : TG.BackButton.hide();
+  let label = '';
+  if (draft.open) label = '📋 Скопировать промт для Claude';
+  else if (focusId && DATA && filtered().length) label = 'Черновик заявки';
+  if (label){ TG.MainButton.setText(label); TG.MainButton.show(); } else TG.MainButton.hide();
+}
+if (inTG){ TG.BackButton.onClick(onBack); TG.MainButton.onClick(onMain); }
+draft.addEventListener('close', syncTG); settings.addEventListener('close', syncTG);
 
 $('#region').addEventListener('input',fillDistricts);
 ['#q','#region','#district','#minB','#maxB','#minD','#sort'].forEach(s=>$(s).addEventListener('input',()=>{shown=50;render();}));
 $('#more').onclick=()=>{shown+=50;render();};
 
 // ---- настройки
-$('#openSettings').onclick=()=>{ const v=LS.get(); document.querySelectorAll('#settings [data-k]').forEach(i=>i.value=v[i.dataset.k]||''); settings.showModal(); };
+$('#openSettings').onclick=()=>{ const v=LS.get(); document.querySelectorAll('#settings [data-k]').forEach(i=>i.value=v[i.dataset.k]||''); settings.showModal(); syncTG(); };
 $('#saveSettings').onclick=()=>{ const v={}; document.querySelectorAll('#settings [data-k]').forEach(i=>v[i.dataset.k]=i.value.trim()); LS.set(v); settings.close(); };
 
 // ---- черновик
@@ -267,7 +351,7 @@ function openDraft(id){
   current = DATA.tenders.find(t=>t.id===id) || FAV.all()[id];
   $('#dTender').innerHTML = `<b>${esc(current.title)}</b><br>${esc(current.org)} · ${money(current.amount)} · до ${fmtDate(current.deadline)}<br><a href="${esc(current.url)}" target="_blank" rel="noopener">Страница тендера</a>`;
   $('#dReq').value=''; $('#dPrice').value=''; $('#dOut').textContent='Здесь появится черновик. Цену и подачу с ЭЦП на портале делаешь ты.';
-  draft.showModal();
+  draft.showModal(); syncTG();
 }
 
 function buildPrompt(){
@@ -305,8 +389,14 @@ ${$('#dReq').value.trim() || '(не вставлены — опирайся то
 Не выдумывай факты, номера документов и цены.`;
 }
 
-$('#dCopyPrompt').onclick=async()=>{ await navigator.clipboard.writeText(buildPrompt()); $('#dOut').textContent='Промт скопирован. Вставь его в Claude.'; };
-$('#dCopyOut').onclick=async()=>{ await navigator.clipboard.writeText($('#dOut').textContent); };
+async function copyText(text){
+  try{ await navigator.clipboard.writeText(text); return true; }catch(e){
+    const ta = document.createElement('textarea'); ta.value = text; ta.style.position='fixed'; ta.style.opacity='0';
+    document.body.appendChild(ta); ta.select(); let ok=false; try{ ok = document.execCommand('copy'); }catch(e2){} ta.remove(); return ok; }
+}
+$('#dCopyPrompt').onclick=async()=>{ const ok = await copyText(buildPrompt());
+  $('#dOut').textContent = ok ? 'Промт скопирован. Вставь его в Claude.' : 'Не получилось скопировать. Открой сайт в браузере и попробуй там.'; haptic(); };
+$('#dCopyOut').onclick=async()=>{ await copyText($('#dOut').textContent); haptic(); };
 $('#dGen').onclick=async()=>{
   const s = LS.get();
   if (!s.geminiKey){ $('#dOut').textContent='Нет ключа Gemini. Добавь его в «Мои реквизиты и ключ ИИ» или нажми «Скопировать промт для Claude».'; return; }
@@ -324,6 +414,7 @@ $('#dGen').onclick=async()=>{
   $('#dGen').disabled=false;
 };
 
+FAV.syncFromCloud(()=>{ if (DATA) render(); });
 load().catch(e=>{ $('#updated').textContent='Данных пока нет: первый сбор ещё не прошёл.'; });
 </script>
 </body>

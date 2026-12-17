@@ -530,68 +530,35 @@ def passes_filters(t, f):
 
 # ---------------------------------------------------------------- Telegram
 
-def place(t):
-    d = t.get("district")
-    if d and d != "Не определён":
-        return d if d.startswith(("Бишкек", "г. ")) else f"{d}, {t['region']}"
-    return t["region"]
+import tg  # noqa: E402
 
-
-def fmt_money(a):
-    if a is None:
-        return "сумма не указана"
-    return f"{a:,.0f}".replace(",", " ") + " сом"
+place = tg.place
+fmt_money = tg.fmt_money
+MAX_CARDS = 20
 
 
 def send_telegram(items, head=None):
-    token = os.environ.get("TELEGRAM_BOT_TOKEN", "").strip()
-    chat = os.environ.get("TELEGRAM_CHAT_ID", "").strip()
-    site = os.environ.get("SITE_URL", "").strip()
-    if not token or not chat:
+    """Каждому подписчику: заголовок со звуком, затем карточки тендеров без звука.
+    Под каждой карточкой кнопки «В избранное», «Открыть» и ссылка на портал."""
+    if not tg.token() or not tg.owner_chat():
         log("Telegram: токен или chat id не заданы, уведомления пропущены")
         return
     if not items:
         return
-    opener = urllib.request.build_opener()
+    st = tg.load_state()
     head = head or f"🔔 Новые тендеры по твоим нишам: {len(items)}"
-    blocks = []
-    for t in items[:40]:
-        dl = days_left(t)
-        left = f" (осталось {int(dl)} дн.)" if dl is not None and dl >= 0 else ""
-        dline = datetime.fromisoformat(t["deadline"]).strftime("%d.%m.%Y %H:%M") if t.get("deadline") else "—"
-        blocks.append(
-            f"<b>{html.escape(t['title'][:300])}</b>\n"
-            f"{html.escape(t['org'][:150])}\n"
-            f"💰 {fmt_money(t.get('amount'))} · 📍 {html.escape(place(t))}\n"
-            f"⏳ до {dline}{left}\n"
-            f"🏷 {html.escape(', '.join(t['niches']))}\n"
-            f"<a href=\"{html.escape(t['url'])}\">Открыть на {html.escape(t['portal'])}</a>"
-        )
-    if len(items) > 40:
-        blocks.append(f"…и ещё {len(items) - 40}. Все тендеры на сайте.")
-    if site:
-        blocks.append(f"<a href=\"{html.escape(site)}\">Открыть список на сайте</a>")
-
-    msgs, cur = [], head
-    for b in blocks:
-        if len(cur) + len(b) + 2 > 3800:
-            msgs.append(cur)
-            cur = b
-        else:
-            cur += "\n\n" + b
-    msgs.append(cur)
-    for m in msgs:
-        data = urllib.parse.urlencode({
-            "chat_id": chat, "text": m, "parse_mode": "HTML",
-            "disable_web_page_preview": "true",
-        }).encode()
-        try:
-            opener.open(f"https://api.telegram.org/bot{token}/sendMessage", data=data, timeout=30).read()
-            log("Telegram: сообщение отправлено")
-        except Exception as e:  # noqa: BLE001
-            # не печатаем URL и текст ошибки целиком: в них может быть токен
-            log("Telegram: не удалось отправить сообщение:", type(e).__name__, getattr(e, "code", ""))
-        time.sleep(1)
+    site = tg.site_url()
+    for chat in tg.recipients(st):
+        favs = st.get("favs", {}).get(chat, {})
+        tg.send(chat, f"<b>{head}</b>")
+        for t in items[:MAX_CARDS]:
+            tg.send(chat, tg.card_text(t), tg.card_buttons(t, t["id"] in favs), silent=True)
+        if len(items) > MAX_CARDS or site:
+            rest = f"…и ещё {len(items) - MAX_CARDS}. " if len(items) > MAX_CARDS else ""
+            btn = [[{"text": "📱 Все тендеры", "web_app": {"url": site}}]] if site else None
+            tg.send(chat, rest + "Нажми ☆ под тендером, и я напомню о сроке подачи за 3 дня и за 1 день.",
+                    btn, silent=True)
+    log(f"Telegram: отправлено {len(tg.recipients(st))} получателям")
 
 
 # ---------------------------------------------------------------- main

@@ -29,6 +29,9 @@ jobs:
         with:
           python-version: "3.12"
 
+      - name: Установить шифрование (для списка подписчиков)
+        run: pip install --quiet cryptography
+
       - name: Собрать тендеры и отправить в Telegram
         env:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
@@ -47,5 +50,8 @@ jobs:
             echo "Изменений нет"
           else
             git commit -m "Обновление тендеров $(TZ=Asia/Bishkek date '+%d.%m.%Y %H:%M')"
-            git push
+            for i in 1 2 3 4; do
+              git pull --rebase -q && git push -q && break
+              sleep $((i * 5))
+            done
           fi

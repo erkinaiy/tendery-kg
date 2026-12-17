@@ -1,0 +1,51 @@
+name: Бот — ответы и напоминания
+
+on:
+  schedule:
+    # каждые 15 минут: отвечает на /start, кнопки ☆ и шлёт напоминания о сроках
+    - cron: "*/15 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: bot
+  cancel-in-progress: false
+
+jobs:
+  bot:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Установить шифрование
+        run: pip install --quiet cryptography
+
+      - name: Ответить подписчикам и напомнить о сроках
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          SITE_URL: ${{ vars.SITE_URL }}
+        run: python collector/bot.py
+
+      - name: Сохранить список подписчиков (зашифрован)
+        if: always()
+        run: |
+          git config user.name "tender-bot"
+          git config user.email "tender-bot@users.noreply.github.com"
+          git add data/bot_state.enc 2>/dev/null || true
+          if git diff --cached --quiet; then
+            echo "Изменений нет"
+          else
+            git commit -q -m "Бот: подписчики и избранное"
+            for i in 1 2 3 4; do
+              git pull --rebase -q && git push -q && break
+              sleep $((i * 5))
+            done
+          fi
