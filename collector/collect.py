@@ -108,6 +108,32 @@ def clean(s):
     return re.sub(r"\s+", " ", s).strip()
 
 
+LABELS = ("Наименование закупки", "Наименование организации", "Вид закупок",
+          "Метод закупок", "Планируемая сумма", "Номер", "Дата публикации",
+          "Срок подачи")
+KINDS = {"PRODUCT": "Товары", "SERVICE": "Услуги", "WORK": "Работы",
+         "CONSULTING": "Консультационные услуги"}
+METHODS = {"REQUEST_FOR_QUOTATION": "Запрос котировок",
+           "REQUEST_FOR_QUOTATION_FRAMEWORK_AGREEMENT": "Запрос котировок (рамочное соглашение)",
+           "TWO_PACKAGE_UNLIMITED": "Двухэтапный конкурс",
+           "SIMPLIFIED": "Упрощённый метод", "SINGLE_SOURCE": "Прямое заключение",
+           "NEGOTIATION_UNLIMITED_PHASE2": "Переговоры"}
+
+
+def unlabel(s):
+    """Убирает подпись колонки, которую портал вставляет в ячейку таблицы."""
+    for lab in LABELS:
+        if s.startswith(lab + " "):
+            return s[len(lab) + 1:].strip()
+    return s
+
+
+def is_goods_only_excluded(t):
+    """True, если это работы или услуги, а не поставка товаров."""
+    k = (t.get("kind") or "").lower()
+    return k in ("работы", "услуги", "консультационные услуги")
+
+
 def parse_amount(s):
     if s is None:
         return None
@@ -191,8 +217,8 @@ def collect_goszakupki_api(opener, lookback):
                 "number": str(x.get("number") or ""),
                 "title": clean(x.get("name")),
                 "org": clean(x.get("companyName")),
-                "kind": x.get("type"),
-                "method": x.get("method"),
+                "kind": KINDS.get(x.get("type"), x.get("type")),
+                "method": METHODS.get(x.get("method"), x.get("method")),
                 "amount": parse_amount(x.get("amount")),
                 "published": iso(pub),
                 "deadline": iso(parse_date(x.get("dateContest"))),
@@ -249,7 +275,7 @@ def collect_primefaces(opener, host, lookback):
         oldest = None
         for ch in chunks:
             idm = re.search(r"view\.xhtml\?id=(\d+)", ch) or re.search(r'data-rk="(\d+)"', ch)
-            cells = [clean(c) for c in re.findall(r'<td role="gridcell"[^>]*>([\s\S]*?)</td>', ch)]
+            cells = [unlabel(clean(c)) for c in re.findall(r'<td role="gridcell"[^>]*>([\s\S]*?)</td>', ch)]
             if not idm or len(cells) < 9:
                 continue
             tid = idm.group(1)
@@ -477,6 +503,8 @@ def main():
             continue
         t["region"] = detect_region(t.get("location"), t.get("org"), t.get("title"))
         t["niches"] = match_niches(t, matchers, exclude)
+        if t["niches"] and filters.get("only_goods", True) and is_goods_only_excluded(t):
+            t["niches"] = []
         t.pop("location", None)
         by_id[t["id"]] = t
     active = sorted(by_id.values(), key=lambda x: x.get("published") or "", reverse=True)
