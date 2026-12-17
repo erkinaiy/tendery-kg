@@ -159,7 +159,7 @@ function fillDistricts(){
 }
 function place(t){
   const d = t.district;
-  if (d && d!=='Не определён') return d.startsWith('Бишкек') ? d : d+', '+t.region;
+  if (d && d!=='Не определён') return (d.startsWith('Бишкек')||d.startsWith('г. ')) ? d : d+', '+t.region;
   return t.region;
 }
 

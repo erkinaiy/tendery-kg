@@ -533,7 +533,7 @@ def passes_filters(t, f):
 def place(t):
     d = t.get("district")
     if d and d != "Не определён":
-        return d if d.startswith("Бишкек") else f"{d}, {t['region']}"
+        return d if d.startswith(("Бишкек", "г. ")) else f"{d}, {t['region']}"
     return t["region"]
 
 
