@@ -538,8 +538,8 @@ MAX_CARDS = 20
 
 
 def send_telegram(items, head=None):
-    """Каждому подписчику: заголовок со звуком, затем карточки тендеров без звука.
-    Под каждой карточкой кнопки «В избранное», «Открыть» и ссылка на портал."""
+    """Каждому подписчику: тендеры списком (до 10 в сообщении), под списком кнопки ☆1…☆10.
+    Первое сообщение со звуком, остальные без звука."""
     if not tg.token() or not tg.owner_chat():
         log("Telegram: токен или chat id не заданы, уведомления пропущены")
         return
@@ -547,17 +547,20 @@ def send_telegram(items, head=None):
         return
     st = tg.load_state()
     head = head or f"🔔 Новые тендеры по твоим нишам: {len(items)}"
+    shown = items[:MAX_CARDS]
     site = tg.site_url()
     for chat in tg.recipients(st):
         favs = st.get("favs", {}).get(chat, {})
-        tg.send(chat, f"<b>{head}</b>")
-        for t in items[:MAX_CARDS]:
-            tg.send(chat, tg.card_text(t), tg.card_buttons(t, t["id"] in favs), silent=True)
-        if len(items) > MAX_CARDS or site:
-            rest = f"…и ещё {len(items) - MAX_CARDS}. " if len(items) > MAX_CARDS else ""
-            btn = [[{"text": "📱 Все тендеры", "web_app": {"url": site}}]] if site else None
-            tg.send(chat, rest + "Нажми ☆ под тендером, и я напомню о сроке подачи за 3 дня и за 1 день.",
-                    btn, silent=True)
+        msgs = tg.list_messages(shown, favs, head)
+        for i, (text, rows) in enumerate(msgs):
+            last = i == len(msgs) - 1
+            if last:
+                if len(items) > len(shown):
+                    text += f"\n\n…и ещё {len(items) - len(shown)} в приложении."
+                text += "\n\nНажми ☆ с номером тендера, и я напомню о сроке подачи за 3 дня и за 1 день."
+                if site:
+                    rows = rows + [[{"text": "📱 Открыть все тендеры", "web_app": {"url": site}}]]
+            tg.send(chat, text, rows, silent=i > 0)
     log(f"Telegram: отправлено {len(tg.recipients(st))} получателям")
 
 

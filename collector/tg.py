@@ -128,6 +128,62 @@ def card_buttons(t, is_fav=False):
     return [row1, [{"text": f"Открыть на {t.get('portal', 'портале')}", "url": t["url"]}]]
 
 
+NUM = "①②③④⑤⑥⑦⑧⑨⑩"
+PER_MSG = 10
+
+
+def list_item(t, n):
+    h = hours_left(t)
+    left = f" · осталось {int(h // 24)} дн." if h is not None and h >= 0 else ""
+    url = html.escape(t.get("url", ""), quote=True)
+    return (f"{n}. <b>{html.escape(t['title'][:160])}</b>\n"
+            f"   💰 {fmt_money(t.get('amount'))} · 📍 {html.escape(place(t))}\n"
+            f"   ⏳ до {fmt_deadline(t)}{left} · <a href=\"{url}\">портал</a>")
+
+
+def list_messages(items, favs=None, head=None):
+    """Тендеры списком: до 10 в одном сообщении, под списком кнопки ☆1…☆10.
+    Возвращает [(текст, кнопки), …]."""
+    favs = favs or {}
+    out, chunk, n = [], [], 0
+    def flush(first):
+        if not chunk:
+            return
+        lines = ([f"<b>{head}</b>"] if head and first else []) + [list_item(t, k) for k, t in chunk]
+        row, rows = [], []
+        for k, t in chunk:
+            row.append({"text": ("★" if t["id"] in favs else "☆") + str(k), "callback_data": f"fav:{t['id']}"})
+            if len(row) == 5:
+                rows.append(row)
+                row = []
+        if row:
+            rows.append(row)
+        out.append(("\n\n".join(lines), rows))
+    for t in items:
+        n += 1
+        chunk.append((n, t))
+        text_len = sum(len(list_item(x, k)) for k, x in chunk) + len(head or "") + 40
+        if len(chunk) >= PER_MSG or text_len > 3600:
+            flush(not out)
+            chunk = []
+    flush(not out)
+    return out
+
+
+def flip_markup(markup, tid, on):
+    """Меняет ☆ на ★ (или обратно) у кнопки нужного тендера, остальные кнопки не трогает."""
+    rows = (markup or {}).get("inline_keyboard") or []
+    for row in rows:
+        for b in row:
+            if b.get("callback_data") == f"fav:{tid}":
+                txt = b["text"]
+                rest = txt[1:]
+                if rest.strip() in ("В избранное", "В избранном"):
+                    rest = " В избранном" if on else " В избранное"
+                b["text"] = ("★" if on else "☆") + rest
+    return rows
+
+
 # ---------------------------------------------------------------- состояние
 
 def _fernet():

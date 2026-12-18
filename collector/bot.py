@@ -65,11 +65,12 @@ def on_start(st, chat, user, tenders, min_days):
     mine.sort(key=lambda t: t.get("deadline") or "9")
     favs = st["favs"].get(chat, {})
     if mine:
-        tg.send(chat, f"<b>Сейчас открыты: {len(mine)}. Вот {min(WELCOME_CARDS, len(mine))} с ближайшим сроком:</b>",
-                silent=True)
-        for t in mine[:WELCOME_CARDS]:
-            tg.send(chat, tg.card_text(t), tg.card_buttons(t, t["id"] in favs), silent=True)
-    tg.send(chat, "Все тендеры с фильтрами по региону, бюджету и сроку — в приложении.", site_button(), silent=True)
+        head = f"Сейчас открыты: {len(mine)}. Вот {min(WELCOME_CARDS, len(mine))} с ближайшим сроком:"
+        msgs = tg.list_messages(mine[:WELCOME_CARDS], favs, head)
+        for text, rows in msgs:
+            tg.send(chat, text, rows, silent=True)
+    tg.send(chat, "Все тендеры с фильтрами по региону, бюджету и сроку — в приложении. "
+                  "Нажми ☆ с номером тендера, и я напомню о сроке подачи.", site_button(), silent=True)
     if is_new and tg.owner_chat():
         tg.send(tg.owner_chat(), f"👤 Новый подписчик: {html.escape(who(user))}. Всего подписчиков: {len(st['subs'])}.",
                 silent=True)
@@ -90,12 +91,9 @@ def on_fav_list(st, chat):
         tg.send(chat, "Избранное пока пусто. Нажми ☆ под тендером в сообщениях бота.")
         return
     items = sorted(favs.values(), key=lambda f: f["t"].get("deadline") or "9")
-    tg.send(chat, f"<b>★ Избранное: {len(items)}</b>", silent=True)
-    for f in items[:20]:
-        t = f["t"]
-        h = tg.hours_left(t, NOW)
-        head = "⌛ Срок подачи прошёл" if h is not None and h < 0 else None
-        tg.send(chat, tg.card_text(t, head), tg.card_buttons(t, True), silent=True)
+    ts = [f["t"] for f in items[:20]]
+    for text, rows in tg.list_messages(ts, {t["id"]: 1 for t in ts}, f"★ Избранное: {len(items)}"):
+        tg.send(chat, text, rows, silent=True)
 
 
 def on_fav_toggle(st, cq, tenders):
@@ -118,12 +116,11 @@ def on_fav_toggle(st, cq, tenders):
         st["favs"].pop(chat, None)
     # ответ на нажатие может опоздать (бот проверяет раз в 15 минут), тогда Telegram его не покажет
     tg.api("answerCallbackQuery", {"callback_query_id": cq["id"], "text": note})
-    t = tenders.get(tid) or snap or {"id": tid, "url": "", "portal": ""}
-    if t.get("url"):
+    t = tenders.get(tid) or snap or {"id": tid, "title": "тендер"}
+    rows = tg.flip_markup(cq["message"].get("reply_markup"), tid, on)
+    if rows:
         tg.api("editMessageReplyMarkup", {"chat_id": chat, "message_id": cq["message"]["message_id"],
-                                          "reply_markup": {"inline_keyboard": tg.card_buttons(t, on)}})
-    if on:
-        tg.send(chat, f"★ В избранном: {html.escape(t['title'][:120])}. Напомню о сроке подачи.", silent=True)
+                                          "reply_markup": {"inline_keyboard": rows}})
 
 
 def reminders(st, tenders):
