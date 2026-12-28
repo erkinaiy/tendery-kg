@@ -22,6 +22,7 @@ BISHKEK = timezone(timedelta(hours=6))
 NOW = datetime.now(BISHKEK)
 UA = "Mozilla/5.0 (tendery-kg personal tender digest)"
 TIMEOUT = 40
+QUIET = not 8 <= NOW.hour < 22  # ночью не пишем: новые тендеры уйдут в Telegram утром
 PAUSE = 1.0  # пауза между запросами, чтобы не нагружать порталы
 
 
@@ -663,11 +664,13 @@ def main():
     for t in active:
         if t["id"] not in seen:
             t["first_seen"] = now_s
+            to_send = (t["niches"] or t.get("ai")) and passes_filters(t, filters)
+            if to_send and QUIET and not first_run:
+                continue  # не отмечаем как виденный, утренний сбор его пришлёт
             seen[t["id"]] = now_s
-            if t["niches"] and passes_filters(t, filters):
-                new_for_me.append(t)
-            elif t.get("ai") and passes_filters(t, filters):
-                new_ai.append(t)  # если тендер уже в нише, второй раз не шлём
+            if to_send:
+                # если тендер уже в нише, в список ИИ второй раз не попадёт
+                (new_for_me if t["niches"] else new_ai).append(t)
         else:
             t["first_seen"] = seen[t["id"]]
 

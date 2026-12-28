@@ -2,12 +2,14 @@ name: Бот — ответы и напоминания
 
 on:
   schedule:
-    # каждые 15 минут: отвечает на /start, кнопки ☆ и шлёт напоминания о сроках
+    # запасной запуск. GitHub пропускает большую часть запусков по cron,
+    # поэтому каждые 15 минут бота запускает chasy.yml
     - cron: "*/15 * * * *"
   workflow_dispatch:
 
 permissions:
   contents: write
+  actions: write
 
 concurrency:
   group: bot
@@ -18,7 +20,10 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 8
     steps:
+      # всегда последняя версия main, иначе бот увидит старый список подписчиков
       - uses: actions/checkout@v4
+        with:
+          ref: main
 
       - uses: actions/setup-python@v5
         with:
@@ -49,3 +54,9 @@ jobs:
               sleep $((i * 5))
             done
           fi
+
+      - name: Проверить, что часы идут (запасной запуск)
+        if: always() && github.event_name == 'schedule'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python collector/clock.py strazh

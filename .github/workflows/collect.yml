@@ -1,9 +1,7 @@
 name: Сбор тендеров
 
 on:
-  schedule:
-    # 08:07, 11:07, 14:07, 17:07, 20:07 по Бишкеку (UTC+6)
-    - cron: "7 2,5,8,11,14 * * *"
+  # По времени (8, 11, 14, 17, 20 по Бишкеку) этот файл запускает chasy.yml
   workflow_dispatch:
     inputs:
       test_telegram:
@@ -23,7 +21,10 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
+      # всегда последняя версия main, иначе уже отправленные тендеры придут второй раз
       - uses: actions/checkout@v4
+        with:
+          ref: main
 
       - uses: actions/setup-python@v5
         with:

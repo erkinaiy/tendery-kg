@@ -1,0 +1,34 @@
+name: Часы — запуск вовремя
+
+# Каждый запуск ждёт 15 минут, запускает бота и (в 8, 11, 14, 17, 20 по Бишкеку) сбор,
+# потом ставит следующий такой же запуск. Подробно: collector/clock.py
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: write
+
+# одновременно живёт только одна цепочка
+concurrency:
+  group: chasy
+  cancel-in-progress: false
+
+jobs:
+  tik:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    # Settings → Environments → pauza-15-min → Wait timer: 15 минут.
+    # Ждёт сам GitHub, компьютер в это время не занят.
+    environment:
+      name: pauza-15-min
+      deployment: false
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+
+      - name: Запустить бота, сбор и следующий шаг
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 collector/clock.py tik
