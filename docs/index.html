@@ -43,6 +43,12 @@
   .star{position:absolute;top:12px;right:12px;background:transparent;border:1px solid var(--line);color:var(--muted);border-radius:999px;width:38px;height:38px;font-size:19px;cursor:pointer;line-height:1}
   .star.on{color:#ffcf4a;border-color:#ffcf4a}
   .card h3{padding-right:46px}
+  .tag.ai{color:#e3ccff;border-color:#6a4a9a}
+  .group{margin:22px 0 4px}
+  .group h2{font-size:18px;margin:0 0 2px}
+  .group h2 small{color:var(--muted);font-weight:400;font-size:14px;margin-left:4px}
+  .group p{margin:0;color:var(--muted);font-size:13px}
+  .group .none{margin-top:10px;padding:14px;border:1px dashed var(--line);border-radius:var(--r);color:var(--muted);font-size:14px}
   .tag.gone{color:#ff9a9a;border-color:#7a3a3a}
   .tag.new{color:#0c1020;background:var(--ok);border-color:var(--ok)}
   .soon{color:var(--warn)} .urgent{color:var(--bad)}
@@ -67,6 +73,7 @@
   html.tg .btn{color:var(--tg-theme-button-text-color,#fff)}
   html.tg .chip.on{color:var(--tg-theme-button-text-color,#fff);background:var(--accent2);border-color:var(--accent2)}
   html.tg .tag.n{color:var(--accent);border-color:var(--accent)}
+  html.tg .tag.ai{color:var(--accent);border-color:var(--accent)}
   html.tg header{padding-top:10px}
 </style>
 </head>
@@ -165,8 +172,8 @@ const FAV = {
   save(v){ localStorage.setItem('tkg_fav', JSON.stringify(v)) },
   has(id){ return !!this.all()[id] },
   toggle(t){ const v=this.all(); if (v[t.id]) { delete v[t.id]; if (CLOUD) CLOUD.removeItem('f_'+t.id); }
-    else { const {id,title,org,amount,deadline,url,portal,number,region,district,niches,first_seen}=t;
-      v[t.id]={id,title:String(title||'').slice(0,300),org:String(org||'').slice(0,150),amount,deadline,url,portal,number,region,district,niches:niches||[],first_seen,added:new Date().toISOString()};
+    else { const {id,title,org,amount,deadline,url,portal,number,region,district,niches,first_seen,ai}=t;
+      v[t.id]={id,title:String(title||'').slice(0,300),org:String(org||'').slice(0,150),amount,deadline,url,portal,number,region,district,niches:niches||[],first_seen,ai,added:new Date().toISOString()};
       if (CLOUD) CLOUD.setItem('f_'+t.id, JSON.stringify(v[t.id])); }
     this.save(v); },
   // В Telegram избранное хранится в облаке Telegram: одно и то же на телефоне и компьютере
@@ -194,6 +201,11 @@ const EXCL = {
 let focusId = new URLSearchParams(location.search).get('t');
 let DATA = null, tab = 'mine', niche = null, shown = 50, current = null;
 
+// Раздел «ИИ»: две группы, поле t.ai приходит из data.json
+const AI_GROUPS = [
+  {k:'direct', tag:'ИИ назван прямо', name:'Про ИИ', about:'ИИ прямо назван в названии закупки.', none:'Сейчас таких закупок на порталах нет. Как только появятся, они будут здесь.'},
+  {k:'can', tag:'можно сделать с ИИ', name:'Можно сделать с ИИ', about:'Видео, озвучка, дизайн, сайты, контент, PR. ИИ в названии не указан, но поможет сделать работу. Перед подачей прочитай требования на портале.', none:'Сейчас открытых закупок в этой группе нет.'},
+];
 const money = a => a==null ? 'сумма не указана' : Math.round(a).toLocaleString('ru-RU').replace(/,/g,' ') + ' сом';
 const daysLeft = t => t.deadline ? (new Date(t.deadline) - Date.now())/864e5 : null;
 const fmtDate = s => s ? new Date(s).toLocaleString('ru-RU',{day:'2-digit',month:'2-digit',year:'numeric',hour:'2-digit',minute:'2-digit',timeZone:'Asia/Bishkek'}) : '—';
@@ -242,7 +254,8 @@ function filtered(){
   let a = src.filter(t=>{
     if (tab==='mine' && !t.niches.length) return false;
     if (tab==='new' && !(isNew(t) && t.niches.length)) return false;
-    if (niche && !t.niches.includes(niche)) return false;
+    if (tab==='ai' && !t.ai) return false;
+    if (niche && tab!=='ai' && !t.niches.includes(niche)) return false;
     if (q && !(t.title+' '+t.org+' '+t.number).toLowerCase().includes(q)) return false;
     if (excl.length && tab!=='fav'){ const tt = t.title.toLowerCase().replace(/ё/g,'е'); if (excl.some(w=>tt.includes(w))) return false; }
     if (reg && t.region!==reg) return false;
@@ -266,12 +279,14 @@ function filtered(){
 
 function renderTabs(){
   const all = DATA.tenders.length, mine = DATA.tenders.filter(t=>t.niches.length).length,
-        nw = DATA.tenders.filter(t=>t.niches.length && isNew(t)).length;
+        nw = DATA.tenders.filter(t=>t.niches.length && isNew(t)).length,
+        ai = DATA.tenders.filter(t=>t.ai).length;
   const fv = Object.keys(FAV.all()).length;
-  $('#tabs').innerHTML = [['mine','Мои ниши',mine],['new','Новые за сутки',nw],['fav','★ Избранное',fv],['all','Все',all]]
+  $('#tabs').innerHTML = [['mine','Мои ниши',mine],['new','Новые за сутки',nw],['ai','🤖 ИИ',ai],['fav','★ Избранное',fv],['all','Все',all]]
     .map(([k,l,c])=>`<button class="chip ${tab===k?'on':''}" data-t="${k}">${l}<small>${c}</small></button>`).join('');
   document.querySelectorAll('#tabs .chip').forEach(b=>b.onclick=()=>{tab=b.dataset.t; shown=50; render();});
   document.querySelectorAll('#nicheChips .chip').forEach(b=>b.classList.toggle('on', b.dataset.n===niche));
+  $('#nicheChips').style.display = tab==='ai' ? 'none' : '';
 }
 
 function render(){
@@ -281,10 +296,29 @@ function render(){
   if (focusId) $('#showAll').onclick = exitFocus;
   syncTG();
   $('#count').textContent = 'Найдено: ' + a.length;
+  if (tab==='ai' && !focusId){ renderAI(a); return; }
   if (!a.length){ $('#list').innerHTML = tab==='fav' && !Object.keys(FAV.all()).length
       ? '<div class="empty">Здесь пока пусто. Нажми ☆ на карточке тендера, и он появится тут.</div>'
       : '<div class="empty">Ничего не нашлось. Попробуй убрать фильтры или открыть вкладку «Все».</div>'; $('#more').style.display='none'; return; }
-  $('#list').innerHTML = a.slice(0,shown).map((t,i)=>{
+  $('#list').innerHTML = a.slice(0,shown).map(cardHTML).join('');
+  bindCards();
+  $('#more').style.display = a.length>shown ? '' : 'none';
+}
+
+function renderAI(a){
+  let left = shown;
+  $('#list').innerHTML = AI_GROUPS.map(g=>{
+    const items = a.filter(t=>t.ai===g.k), part = items.slice(0,left);
+    left -= part.length;
+    const none = DATA.tenders.some(t=>t.ai===g.k) ? 'По твоим фильтрам здесь ничего нет. Попробуй их убрать.' : g.none;
+    return `<div class="group"><h2>${g.name}<small>${items.length}</small></h2><p>${g.about}</p>
+      ${items.length?'':`<div class="none">${none}</div>`}</div>` + part.map(cardHTML).join('');
+  }).join('');
+  bindCards();
+  $('#more').style.display = a.length>shown ? '' : 'none';
+}
+
+function cardHTML(t){
     const d = daysLeft(t), cls = d!=null && d<2 ? 'urgent' : d!=null && d<4 ? 'soon' : '';
     const on = FAV.has(t.id);
     return `<div class="card">
@@ -300,6 +334,7 @@ function render(){
         ${t.gone?'<span class="tag gone">уже нет на порталах</span>':''}
         ${isNew(t)?'<span class="tag new">новый</span>':''}
         ${t.niches.map(n=>`<span class="tag n">${esc(n)}</span>`).join('')}
+        ${t.ai?`<span class="tag ai">🤖 ${(AI_GROUPS.find(g=>g.k===t.ai)||{}).tag||'ИИ'}</span>${t.kind?`<span class="tag">${esc(t.kind)}</span>`:''}`:''}
         <span class="tag">📍 ${esc(place(t))}</span>
         <span class="tag">${esc(t.portal)}</span>
         ${t.number?`<span class="tag">№ ${esc(t.number)}</span>`:''}
@@ -308,11 +343,13 @@ function render(){
         <a class="btn ghost" href="${esc(t.url)}" target="_blank" rel="noopener">Открыть на портале</a>
         <button class="btn" data-draft="${esc(t.id)}">Черновик заявки</button>
       </div>
-    </div>`;}).join('');
+    </div>`;
+}
+
+function bindCards(){
   document.querySelectorAll('[data-draft]').forEach(b=>b.onclick=()=>openDraft(b.dataset.draft));
   document.querySelectorAll('[data-fav]').forEach(b=>b.onclick=()=>{ const id=b.dataset.fav;
     const t = DATA.tenders.find(x=>x.id===id) || FAV.all()[id]; if (t) { FAV.toggle(t); haptic(); } render(); });
-  $('#more').style.display = a.length>shown ? '' : 'none';
 }
 
 function exitFocus(){ focusId = null; history.replaceState(null,'',location.pathname); shown=50; render(); }
@@ -382,7 +419,7 @@ ${$('#dReq').value.trim() || '(не вставлены — опирайся то
 
 СДЕЛАЙ:
 1. Коротко, в 2–3 предложениях: что закупают и что важно для поставщика.
-2. Описание (техническое предложение) поставки: товары, соответствие требованиям, сроки и условия поставки, гарантия. Используй только данные выше. Чего не знаешь — пиши [УТОЧНИТЬ].
+2. ${t.ai==='can' ? 'Описание (техническое предложение) услуги: что будет сделано, этапы, сроки, формат результата, число правок, соответствие требованиям. Если ИИ-инструменты уместны, коротко предложи, где они ускорят работу, с пометкой «уточнить у заказчика, можно ли использовать ИИ».' : t.ai==='direct' ? 'Описание (техническое предложение): что будет поставлено или сделано, соответствие требованиям, сроки, условия, гарантия или поддержка.' : 'Описание (техническое предложение) поставки: товары, соответствие требованиям, сроки и условия поставки, гарантия.'} Используй только данные выше. Чего не знаешь — пиши [УТОЧНИТЬ].
 3. Список документов для подачи: сначала те, что прямо указаны в требованиях, затем обычные для госзакупок КР (с пометкой «проверь на портале»).
 4. Текст заявки (сопроводительного письма) от имени поставщика с реквизитами.
 5. Чек-лист перед подачей на портале (подпись ЭЦП ставит поставщик сам).

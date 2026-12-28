@@ -503,6 +503,50 @@ def match_niches(t, matchers, exclude):
     return [n for n, rx in matchers.items() if rx.search(text)]
 
 
+# Раздел «ИИ» на сайте. Живёт отдельно от ниш (поле "ai", а не "niches"),
+# поэтому не влияет на ниши и не попадает в рассылку Telegram.
+_L = "а-яөүңa-z0-9"  # с кыргызскими буквами
+
+
+def _ai_regex(words):
+    """(без учёта регистра, точные слова с большими буквами) или None, если слов нет."""
+    soft, exact = [], []
+    for w in words or []:
+        w = w.strip()
+        if w.startswith("="):
+            # точное слово: «ИИ», «AI». Бензин «AI-92» не подходит
+            exact.append(re.escape(w[1:].strip()) + r"(?!\s*-?\s*\d)")
+        elif w:
+            soft.append(r"\s+".join(re.escape(p) + rf"[{_L}.\-]*" for p in norm(w).split()))
+    b, e = r"(?<![А-Яа-яЁёӨөҮүҢңA-Za-z0-9])", r"(?![А-Яа-яЁёӨөҮүҢңA-Za-z0-9])"
+    return (re.compile(rf"(?<![{_L}])(?:{'|'.join(soft)})") if soft else None,
+            re.compile(f"{b}(?:{'|'.join(exact)}){e}") if exact else None)
+
+
+def build_ai_matcher(config):
+    sec = config.get("ai_section") or {}
+    return {k: _ai_regex(sec.get(k)) for k in ("direct", "can", "can_exclude")}
+
+
+def match_ai(t, m, exclude=()):
+    """"direct": ИИ прямо назван. "can": услуга, которую можно сделать с ИИ. Иначе None."""
+    title = t.get("title") or ""
+    text = norm(title)
+    if any(norm(x) in text for x in exclude):
+        return None
+
+    def hit(k):
+        soft, exact = m[k]
+        return bool((soft and soft.search(text)) or (exact and exact.search(title)))
+
+    if hit("direct"):
+        return "direct"
+    kind = norm(t.get("kind"))
+    if "товар" in kind or "работ" in kind:
+        return None
+    return "can" if hit("can") and not hit("can_exclude") else None
+
+
 def days_left(t):
     if not t.get("deadline"):
         return None
@@ -573,6 +617,7 @@ def main():
     matchers = build_matchers(config)
     EXTRA_PLACES.update({k: v for k, v in (config.get("extra_places") or {}).items()
                          if not k.startswith("_")})
+    ai_matcher = build_ai_matcher(config)
     exclude = config.get("exclude_words", [])
     filters = config.get("filters", {})
 
@@ -604,6 +649,9 @@ def main():
         t["niches"] = match_niches(t, matchers, exclude)
         if t["niches"] and filters.get("only_goods", True) and is_goods_only_excluded(t):
             t["niches"] = []
+        ai = match_ai(t, ai_matcher, exclude)
+        if ai:
+            t["ai"] = ai
         t.pop("location", None)
         by_id[t["id"]] = t
     active = sorted(by_id.values(), key=lambda x: x.get("published") or "", reverse=True)
@@ -625,6 +673,8 @@ def main():
 
     mine = [t for t in active if t["niches"]]
     log(f"Активных: {len(active)}, по нишам: {len(mine)}, новых по нишам и фильтрам: {len(new_for_me)}")
+    ai_n = [t.get("ai") for t in active]
+    log(f"Раздел ИИ (только сайт): про ИИ {ai_n.count('direct')}, можно сделать с ИИ {ai_n.count('can')}")
 
     if first_run:
         log("Первый запуск: запоминаю текущие тендеры, в Telegram шлю только сводку")
