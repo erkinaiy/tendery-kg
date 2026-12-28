@@ -1,9 +1,8 @@
 name: Сбор тендеров
 
 on:
-  schedule:
-    # 08:07, 11:07, 14:07, 17:07, 20:07 по Бишкеку (UTC+6)
-    - cron: "7 2,5,8,11,14 * * *"
+  push:
+    branches: [proverka-ii]
   workflow_dispatch:
     inputs:
       test_telegram:
@@ -15,7 +14,7 @@ permissions:
   contents: write
 
 concurrency:
-  group: collect
+  group: proverka-ii
   cancel-in-progress: false
 
 jobs:
@@ -34,10 +33,7 @@ jobs:
 
       - name: Собрать тендеры и отправить в Telegram
         env:
-          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
-          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
-          SITE_URL: ${{ vars.SITE_URL }}
-          TEST_TELEGRAM: ${{ inputs.test_telegram }}
+          TELEGRAM_BOT_TOKEN: ''
         run: python collector/collect.py
 
       - name: Сохранить данные
@@ -51,7 +47,7 @@ jobs:
           else
             git commit -m "Обновление тендеров $(TZ=Asia/Bishkek date '+%d.%m.%Y %H:%M')"
             for i in 1 2 3 4; do
-              git pull --rebase -q && git push -q && break
+              git pull --rebase -q origin proverka-ii && git push -q origin HEAD:proverka-ii && break
               sleep $((i * 5))
             done
           fi
