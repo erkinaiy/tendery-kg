@@ -199,7 +199,7 @@ const EXCL = {
   words(){ return this.get().toLowerCase().replace(/ё/g,'е').split(',').map(w=>w.trim()).filter(Boolean) }
 };
 let focusId = new URLSearchParams(location.search).get('t');
-let DATA = null, tab = 'mine', niche = null, shown = 50, current = null;
+let DATA = null, tab = new URLSearchParams(location.search).get('tab')==='ai' ? 'ai' : 'mine', niche = null, shown = 50, current = null;
 
 // Раздел «ИИ»: две группы, поле t.ai приходит из data.json
 const AI_GROUPS = [

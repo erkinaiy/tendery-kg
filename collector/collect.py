@@ -504,7 +504,8 @@ def match_niches(t, matchers, exclude):
 
 
 # Раздел «ИИ» на сайте. Живёт отдельно от ниш (поле "ai", а не "niches"),
-# поэтому не влияет на ниши и не попадает в рассылку Telegram.
+# поэтому не влияет на ниши и на рассылку подписчикам.
+# Новые тендеры раздела бот шлёт отдельным списком только владельцу.
 _L = "а-яөүңa-z0-9"  # с кыргызскими буквами
 
 
@@ -581,8 +582,8 @@ fmt_money = tg.fmt_money
 MAX_CARDS = 20
 
 
-def send_telegram(items, head=None):
-    """Каждому подписчику: тендеры списком (до 10 в сообщении), под списком кнопки ☆1…☆10.
+def send_telegram(items, head=None, chats=None, button="📱 Открыть все тендеры", query=""):
+    """Каждому подписчику (или только тем, кто в chats): тендеры списком (до 10 в сообщении), под списком кнопки ☆1…☆10.
     Первое сообщение со звуком, остальные без звука."""
     if not tg.token() or not tg.owner_chat():
         log("Telegram: токен или chat id не заданы, уведомления пропущены")
@@ -593,7 +594,8 @@ def send_telegram(items, head=None):
     head = head or f"🔔 Новые тендеры по твоим нишам: {len(items)}"
     shown = items[:MAX_CARDS]
     site = tg.site_url()
-    for chat in tg.recipients(st):
+    chats = tg.recipients(st) if chats is None else chats
+    for chat in chats:
         favs = st.get("favs", {}).get(chat, {})
         msgs = tg.list_messages(shown, favs, head)
         for i, (text, rows) in enumerate(msgs):
@@ -603,9 +605,9 @@ def send_telegram(items, head=None):
                     text += f"\n\n…и ещё {len(items) - len(shown)} в приложении."
                 text += "\n\nНажми ☆ с номером тендера, и я напомню о сроке подачи за 3 дня и за 1 день."
                 if site:
-                    rows = rows + [[{"text": "📱 Открыть все тендеры", "web_app": {"url": site}}]]
+                    rows = rows + [[{"text": button, "web_app": {"url": site + query}}]]
             tg.send(chat, text, rows, silent=i > 0)
-    log(f"Telegram: отправлено {len(tg.recipients(st))} получателям")
+    log(f"Telegram: отправлено {len(chats)} получателям")
 
 
 # ---------------------------------------------------------------- main
@@ -656,7 +658,7 @@ def main():
         by_id[t["id"]] = t
     active = sorted(by_id.values(), key=lambda x: x.get("published") or "", reverse=True)
 
-    new_for_me = []
+    new_for_me, new_ai = [], []
     now_s = iso(NOW)
     for t in active:
         if t["id"] not in seen:
@@ -664,6 +666,8 @@ def main():
             seen[t["id"]] = now_s
             if t["niches"] and passes_filters(t, filters):
                 new_for_me.append(t)
+            elif t.get("ai") and passes_filters(t, filters):
+                new_ai.append(t)  # если тендер уже в нише, второй раз не шлём
         else:
             t["first_seen"] = seen[t["id"]]
 
@@ -674,7 +678,7 @@ def main():
     mine = [t for t in active if t["niches"]]
     log(f"Активных: {len(active)}, по нишам: {len(mine)}, новых по нишам и фильтрам: {len(new_for_me)}")
     ai_n = [t.get("ai") for t in active]
-    log(f"Раздел ИИ (только сайт): про ИИ {ai_n.count('direct')}, можно сделать с ИИ {ai_n.count('can')}")
+    log(f"Раздел ИИ: про ИИ {ai_n.count('direct')}, можно сделать с ИИ {ai_n.count('can')}, новых {len(new_ai)}")
 
     if first_run:
         log("Первый запуск: запоминаю текущие тендеры, в Telegram шлю только сводку")
@@ -683,6 +687,11 @@ def main():
         send_telegram(new_for_me[:15])
     else:
         send_telegram(new_for_me)
+        if new_ai and (config.get("ai_section") or {}).get("notify_owner") and tg.owner_chat():
+            # только владельцу, другим подписчикам не отправляем
+            new_ai.sort(key=lambda x: x["ai"] != "direct")
+            send_telegram(new_ai, head=f"🤖 Новые тендеры из раздела «ИИ»: {len(new_ai)}",
+                          chats=[tg.owner_chat()], button="📱 Открыть раздел «ИИ»", query="?tab=ai")
 
     if os.environ.get("TEST_TELEGRAM", "").lower() == "true":
         soon = sorted([t for t in mine if passes_filters(t, filters)],
